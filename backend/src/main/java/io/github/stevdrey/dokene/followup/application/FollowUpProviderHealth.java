@@ -1,12 +1,13 @@
 // ABOUTME: Port to provider availability monitoring (Phase 4 B1, issue 469) as follow-up work processing reads it
-// ABOUTME: (issue 461, ADR 0039): no claim while unavailable, one probe claim while degraded or unknown.
+// ABOUTME: (issue 461, ADR 0039): no claim while unavailable, one work claim while degraded or unknown.
 package io.github.stevdrey.dokene.followup.application;
 
 import io.github.stevdrey.dokene.tenant.domain.TenantId;
 
 /**
- * Implemented by provider availability monitoring (issue 469). The answer is a hint, never an authorization: a holder
- * still re-checks every last-moment gate, and a failure it meets is classified on its own.
+ * Implemented by provider availability monitoring (issue 469) in {@code messaging.application}, from the effective
+ * platform-wide state of ADR 0038 (issue 481). The answer is a hint, never an authorization: a holder still re-checks
+ * every last-moment gate, and a failure it meets is classified on its own. Reading it never probes the provider.
  */
 public interface FollowUpProviderHealth {
 
