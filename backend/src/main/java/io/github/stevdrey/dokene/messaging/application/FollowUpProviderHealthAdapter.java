@@ -19,9 +19,10 @@ import org.springframework.stereotype.Component;
  * {@code HEALTHY} or {@code DEGRADED} row to {@code UNKNOWN}; this class adds no clock, cache, policy or query of its
  * own.
  *
- * <p>A read that fails, or a missing status, is {@code UNKNOWN}, never {@code HEALTHY}. A data access failure was
- * already logged and counted by the store, so it is not logged or counted again here; any other failure is logged
- * with its exception class only.
+ * <p>A read that fails, or a missing status, is {@code UNKNOWN}, never {@code HEALTHY}. The JDBC store behind
+ * {@link ProviderHealthReader#read} already logs a data access failure at warn and counts it, so this adapter only adds
+ * a debug line for it, which keeps the fallback visible whatever the reader; any other failure is logged at warn.
+ * Every line carries the exception class only.
  */
 @Component
 class FollowUpProviderHealthAdapter implements FollowUpProviderHealth {
@@ -43,6 +44,8 @@ class FollowUpProviderHealthAdapter implements FollowUpProviderHealth {
         try {
             status = reader.read(PROVIDER);
         } catch (DataAccessException unreadable) {
+            log.debug("Provider health not readable for follow-up work; treating it as unknown; provider={}, "
+                    + "errorType={}", PROVIDER, unreadable.getClass().getSimpleName());
             return Availability.UNKNOWN;
         } catch (RuntimeException failure) {
             log.warn("Provider health not readable for follow-up work; treating it as unknown; provider={}, "

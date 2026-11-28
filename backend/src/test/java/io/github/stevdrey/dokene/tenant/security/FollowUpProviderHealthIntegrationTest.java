@@ -144,7 +144,7 @@ class FollowUpProviderHealthIntegrationTest {
 
     @Test
     void stateChangesAcrossInvocationsBoundTheBatchAndRecoveryRestoresIt() throws Exception {
-        enqueue(8);
+        enqueue(9);
 
         // An outage claims nothing, runs no handler and spends no attempt.
         storeHealth("UNAVAILABLE", "now()", "now() + interval '30 seconds'");
@@ -166,6 +166,9 @@ class FollowUpProviderHealthIntegrationTest {
         // A healthy row whose last signal is older than stale-after (15 minutes) reads as unknown.
         storeHealth("HEALTHY", "now() - interval '1 hour'", "NULL");
         assertRun(Availability.UNKNOWN, 1);
+        // So does a degraded row with no recent signal.
+        storeHealth("DEGRADED", "now() - interval '1 hour'", "NULL");
+        assertRun(Availability.UNKNOWN, 1);
 
         // A new outage, even with its cool down over, defers again: only B1's request-driven probe leaves it.
         storeHealth("UNAVAILABLE", "now()", "now() - interval '1 second'");
@@ -177,8 +180,8 @@ class FollowUpProviderHealthIntegrationTest {
         storeHealth("HEALTHY", "now()", "NULL");
         assertRun(Availability.HEALTHY, BATCH);
 
-        assertThat(handled).hasValue(1 + 1 + 1 + BATCH);
-        assertThat(items().stream().filter(item -> item.state() == FollowUpWorkState.COMPLETED)).hasSize(6);
+        assertThat(handled).hasValue(1 + 1 + 1 + 1 + BATCH);
+        assertThat(items().stream().filter(item -> item.state() == FollowUpWorkState.COMPLETED)).hasSize(7);
         assertThat(items().stream().filter(item -> item.state() == FollowUpWorkState.PENDING)).hasSize(2);
     }
 
