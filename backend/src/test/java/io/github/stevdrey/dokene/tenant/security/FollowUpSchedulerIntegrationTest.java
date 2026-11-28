@@ -7,6 +7,8 @@ import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegratio
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.runtimeConnectionWithoutContext;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.FollowUpProviderHealthIntegrationTest.storeHealth;
+import static io.github.stevdrey.dokene.tenant.security.FollowUpProviderHealthIntegrationTest.storedHealth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -36,6 +38,7 @@ import io.github.stevdrey.dokene.followup.application.FollowUpWorkAdmission;
 import io.github.stevdrey.dokene.followup.application.FollowUpWorkLedger;
 import io.github.stevdrey.dokene.followup.application.FollowUpWorkLedgerRepository;
 import io.github.stevdrey.dokene.followup.application.FollowUpWorkProcessor;
+import io.github.stevdrey.dokene.followup.application.FollowUpWorkHandler;
 import io.github.stevdrey.dokene.followup.application.FollowUpWorkProperties;
 import io.github.stevdrey.dokene.followup.application.RecordOnlyFollowUpWorkHandler;
 import io.github.stevdrey.dokene.followup.domain.FollowUpWorkClaim;
@@ -62,6 +65,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -70,8 +74,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -96,6 +104,7 @@ class FollowUpSchedulerIntegrationTest {
     }
 
     @Autowired FollowUpSchedulingCoordinator configuredScheduler;
+    @Autowired ObjectProvider<FollowUpProviderHealth> providerHealth;
     @Autowired FollowUpSchedulingTenants schedulingTenants;
     @Autowired FollowUpWorkLedgerRepository workRepository;
     @Autowired FollowUpCandidateRepository candidates;
@@ -128,6 +137,12 @@ class FollowUpSchedulerIntegrationTest {
                 new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
         contextB = context(seedMembership(memberships, contexts, tenantB.id(),
                 new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
+    }
+
+    /** Only one test changes the shared provider health row; every test leaves it as V49 seeds it. */
+    @AfterEach
+    void restoreProviderHealth() throws Exception {
+        FollowUpProviderHealthIntegrationTest.restoreSeededHealthRow();
     }
 
     @Test
@@ -324,10 +339,86 @@ class FollowUpSchedulerIntegrationTest {
                 .isEmpty();
     }
 
+    @Test
+    void theSchedulerFollowsTheProductionProviderHealthAdapterAcrossTicks() throws Exception {
+        dueCustomers(contextA, 9);
+        AtomicInteger handled = new AtomicInteger();
+        FollowUpWorkHandler recordOnly = lease -> {
+            handled.incrementAndGet();
+            return new RecordOnlyFollowUpWorkHandler().handle(lease);
+        };
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        FollowUpSchedulerProperties properties = new FollowUpSchedulerProperties(true, true, true, null, 500, 3, null,
+                null, "health-aware");
+        FollowUpSchedulingCoordinator wired = coordinator(properties, clock, providerHealth, recordOnly);
+        FollowUpSchedulingCoordinator unmonitored = coordinator(properties, clock,
+                new StaticListableBeanFactory().getBeanProvider(FollowUpProviderHealth.class), recordOnly);
+
+        // An outage: the tick records and enqueues every cycle but claims nothing and spends no attempt.
+        storeHealth("UNAVAILABLE", "now()", "now() + interval '30 seconds'");
+        TickSummary outage = healthTick(wired);
+        assertThat(outage.candidatesRecorded()).isEqualTo(9);
+        assertThat(outage.itemsEnqueued()).isEqualTo(9);
+        assertThat(outage.itemsClaimed()).isZero();
+        // Health is read before any claim, so both of this test's tenants are deferred.
+        assertThat(outage.tenantsDeferred()).isEqualTo(2);
+        assertThat(handled).hasValue(0);
+        assertThat(items(tenantA)).hasSize(9).allSatisfy(item -> {
+            assertThat(item.state()).isEqualTo(FollowUpWorkState.PENDING);
+            assertThat(item.attempts()).isZero();
+        });
+
+        // Degraded and unknown each allow one work claim.
+        storeHealth("DEGRADED", "now()", "NULL");
+        assertThat(healthTick(wired).itemsClaimed()).isEqualTo(1);
+        storeHealth("UNKNOWN", "NULL", "NULL");
+        assertThat(healthTick(wired).itemsClaimed()).isEqualTo(1);
+
+        // Recovery to a fresh healthy state restores the configured batch. Negative control: the same state through
+        // the missing-monitor fallback still gets one claim, so the full batch comes from the production adapter.
+        storeHealth("HEALTHY", "now()", "NULL");
+        assertThat(healthTick(unmonitored).itemsClaimed()).isEqualTo(1);
+        assertThat(healthTick(wired).itemsClaimed()).isEqualTo(3);
+
+        // A new outage defers again and leaves the queued work exactly as it was.
+        storeHealth("UNAVAILABLE", "now()", "now() + interval '30 seconds'");
+        Map<UUID, String> beforeOutage = snapshot(tenantA);
+        assertThat(healthTick(wired).itemsClaimed()).isZero();
+        assertThat(snapshot(tenantA)).isEqualTo(beforeOutage);
+
+        storeHealth("HEALTHY", "now()", "NULL");
+        assertThat(healthTick(wired).itemsClaimed()).isEqualTo(3);
+
+        assertThat(handled).hasValue(9);
+        assertThat(items(tenantA)).allSatisfy(item -> {
+            assertThat(item.state()).isEqualTo(FollowUpWorkState.COMPLETED);
+            assertThat(item.attempts()).isEqualTo(1);
+        });
+        // A record, not an action: no message was created.
+        assertThat(contexts.callWithTenantId(tenantA.id(),
+                () -> jdbc.queryForObject("SELECT count(*) FROM dokene.outbound_messages", Integer.class))).isZero();
+    }
+
+    /** One tick that must neither fail nor write the shared health row: the adapter only reads it. */
+    private static TickSummary healthTick(FollowUpSchedulingCoordinator coordinator) throws Exception {
+        String before = storedHealth();
+        TickSummary summary = coordinator.tick();
+        assertThat(summary.outcome()).isEqualTo(TickSummary.Outcome.RAN);
+        assertThat(summary.failures()).isZero();
+        assertThat(storedHealth()).isEqualTo(before);
+        return summary;
+    }
+
+    /** Each item's state, attempts, availability and holder, to prove a deferred tick changed nothing. */
+    private Map<UUID, String> snapshot(Tenant tenant) {
+        return items(tenant).stream().collect(Collectors.toMap(FollowUpWorkItem::candidateId,
+                item -> item.state() + "/" + item.attempts() + "/" + item.availableAt() + "/" + item.claimedBy()));
+    }
+
     private int tickRepeatedly(CountDownLatch start, FollowUpSchedulingCoordinator coordinator) throws Exception {
         assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
         int claimed = 0;
-        // Without a provider health adapter each tenant gets one probe claim per tick (ADR 0039), so ten ticks per
+        // Without a provider health adapter each tenant gets one work claim per tick (ADR 0039), so ten ticks per
         // instance drain five items per tenant even when the other instance takes none.
         for (int tick = 0; tick < 10; tick++) {
             TickSummary summary = coordinator.tick();
@@ -356,16 +447,29 @@ class FollowUpSchedulerIntegrationTest {
 
     private FollowUpSchedulingCoordinator coordinator(FollowUpSchedulerProperties properties, Clock clock,
             FollowUpWorkAdmission admission) {
-        FollowUpWorkLedger ledger = ledger(clock);
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         if (admission != null) {
             beans.addBean("admission", admission);
         }
-        FollowUpWorkProcessor processor = new FollowUpWorkProcessor(ledger, retries,
-                new StaticListableBeanFactory().getBeanProvider(FollowUpProviderHealth.class), clock);
-        return new FollowUpSchedulingCoordinator(testTenants(), generator(clock), ledger, processor,
-                new RecordOnlyFollowUpWorkHandler(), beans.getBeanProvider(FollowUpWorkAdmission.class), contexts,
-                properties, workProperties(), clock);
+        return coordinator(properties, clock, new StaticListableBeanFactory().getBeanProvider(
+                FollowUpProviderHealth.class), new RecordOnlyFollowUpWorkHandler(),
+                beans.getBeanProvider(FollowUpWorkAdmission.class));
+    }
+
+    /** No budget adapter, so each tenant is admitted the configured batch (ADR 0040 decision 9). */
+    private FollowUpSchedulingCoordinator coordinator(FollowUpSchedulerProperties properties, Clock clock,
+            ObjectProvider<FollowUpProviderHealth> health, FollowUpWorkHandler handler) {
+        return coordinator(properties, clock, health, handler,
+                new StaticListableBeanFactory().getBeanProvider(FollowUpWorkAdmission.class));
+    }
+
+    private FollowUpSchedulingCoordinator coordinator(FollowUpSchedulerProperties properties, Clock clock,
+            ObjectProvider<FollowUpProviderHealth> health, FollowUpWorkHandler handler,
+            ObjectProvider<FollowUpWorkAdmission> admission) {
+        FollowUpWorkLedger ledger = ledger(clock);
+        FollowUpWorkProcessor processor = new FollowUpWorkProcessor(ledger, retries, health, clock);
+        return new FollowUpSchedulingCoordinator(testTenants(), generator(clock), ledger, processor, handler,
+                admission, contexts, properties, workProperties(), clock);
     }
 
     private FollowUpCandidateGenerator generator(Clock clock) {

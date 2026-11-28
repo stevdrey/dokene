@@ -249,14 +249,17 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
         }
     }
 
-    /** Fails closed: an answer outside {@code 0..requested}, or an exception, admits nothing this tick. */
+    /**
+     * Fails closed: an answer outside {@code 0..requested}, or an exception from the budget or from resolving its bean,
+     * admits nothing for this tenant this tick, and the next tenant still runs.
+     */
     private int admitted(TenantId tenantId) {
         int requested = properties.workBatchSize();
-        FollowUpWorkAdmission budget = admission.getIfAvailable();
-        if (budget == null) {
-            return requested;
-        }
         try {
+            FollowUpWorkAdmission budget = admission.getIfAvailable();
+            if (budget == null) {
+                return requested;
+            }
             int granted = budget.admit(tenantId, requested);
             if (granted < 0 || granted > requested) {
                 log.warn("Follow-up work admission answered out of range; admitting nothing; tenantId={}",

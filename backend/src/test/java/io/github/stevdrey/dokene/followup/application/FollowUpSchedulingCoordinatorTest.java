@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
@@ -227,6 +228,29 @@ class FollowUpSchedulingCoordinatorTest {
 
         verifyNoInteractions(processor);
         assertThat(summary.tenantsNotAdmitted()).isEqualTo(2);
+    }
+
+    @Test
+    void aBudgetBeanThatFailsToResolveDeniesOnlyThatTenant() {
+        List<TenantId> all = tenants(2);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<FollowUpWorkAdmission> flaky = mock(ObjectProvider.class);
+        FollowUpWorkAdmission budget = (tenant, requested) -> requested;
+        when(flaky.getIfAvailable()).thenThrow(new BeanCreationException("admission", "lazy init failed"))
+                .thenReturn(budget);
+        FollowUpSchedulingCoordinator coordinator = new FollowUpSchedulingCoordinator(tenants, generator, ledger,
+                processor, handler, flaky, contexts, properties(true, true, true, 10, 5), WORK, clock);
+
+        TickSummary summary = coordinator.tick();
+
+        assertThat(summary.outcome()).isEqualTo(Outcome.RAN);
+        assertThat(summary.tenantsVisited()).isEqualTo(2);
+        assertThat(summary.tenantsNotAdmitted()).isEqualTo(1);
+        // The denied tenant claims nothing, so its queued work keeps every attempt; the next tenant runs in full.
+        verify(processor, never()).process(eq(all.get(0)), any(), anyInt(), any());
+        verify(processor).process(eq(all.get(1)), any(), eq(5), eq(handler));
+        verify(ledger).enqueue(all.get(0));
+        verify(ledger).enqueue(all.get(1));
     }
 
     @Test
