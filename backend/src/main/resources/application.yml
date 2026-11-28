@@ -153,7 +153,8 @@ dokene:
     scheduler:
       # Recurring candidate generation and work processing (issue 463, ADR 0040). Off by default; read once at startup,
       # so changing a switch needs a restart. It never approves, creates or sends a message. Enable it only once the
-      # provider health (ADR 0038) and budget admission (issue 459) adapters are wired and the operator approved it.
+      # budget admission adapter (issue 459) is wired, the Phase 4 certification (issue 466) passed and the operator
+      # approved it. Provider health (ADR 0038) is already read through FollowUpProviderHealthAdapter (issue 481).
       enabled: ${DOKENE_FOLLOW_UP_SCHEDULER_ENABLED:false}
       # Kill switches beneath the master switch: either stage can be stopped on its own; with both off, ticks list no
       # tenant. In Phase 4, processing completes each due cycle for good (ADR 0040 "Enabling"): a later effectful
