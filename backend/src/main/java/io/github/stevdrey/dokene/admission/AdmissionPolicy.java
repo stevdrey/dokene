@@ -1,4 +1,4 @@
-// ABOUTME: The pure rules of the admission budget (ADR 0040): the effective tenant minute limit and its reason, when a
+// ABOUTME: The pure rules of the admission budget (ADR 0041): the effective tenant minute limit and its reason, when a
 // ABOUTME: window is full and how long until it frees a unit, and the pause. Counts, times and settings in, a verdict out.
 package io.github.stevdrey.dokene.admission;
 

@@ -34,6 +34,7 @@ A send attempted while Meta is down ends as an unknown outcome: the message stay
 
 ## Consequences
 
+- Follow-up work processing ([ADR 0039](0039-bounded-follow-up-retries-and-explicit-recovery.md) decision 4, [#481](https://github.com/stevdrey/dokene/issues/481)) reads the effective state through `ProviderHealthReader` only. It never probes, records a signal or writes the row, so only the paths in this ADR change the state.
 - With #471 alone and the default `enforce` mode, the state stays at the seeded `UNKNOWN`: send signals cannot leave it and no probe exists yet. Set `observe` to see the state move before #472 lands.
 - Every provider exchange adds one small write on a single shared row. This is fine at human driven volume; automatic sending should measure contention on this row before it scales.
 - One tenant's exchanges move the state for all tenants. A tenant whose account alone gets 5xx answers can trip it, at the price of leaving `outage-threshold` of its own messages uncertain each time. The growing cool down bounds this.

@@ -1,4 +1,4 @@
-// ABOUTME: Port over the admission tables and their advisory locks (ADR 0040). The budget drives one Session inside a
+// ABOUTME: Port over the admission tables and their advisory locks (ADR 0041). The budget drives one Session inside a
 // ABOUTME: savepoint of the caller's transaction; the store keeps the work on Admitted and undoes it on anything else.
 package io.github.stevdrey.dokene.admission;
 
@@ -19,7 +19,7 @@ interface AdmissionStore {
      */
     AdmissionDecision underSavepoint(SavepointWork work);
 
-    /** Sets or overwrites the tenant's pause in a transaction of its own. */
+    /** Sets the tenant's pause, or moves it later and never earlier, in a transaction of its own. */
     void pause(TenantId tenant, Instant until);
 
     @FunctionalInterface

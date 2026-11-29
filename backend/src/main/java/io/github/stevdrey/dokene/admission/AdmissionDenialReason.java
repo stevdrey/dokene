@@ -1,4 +1,4 @@
-// ABOUTME: The closed set of reasons an admission is denied (ADR 0040). The reason stays in counters and logs; a
+// ABOUTME: The closed set of reasons an admission is denied (ADR 0041). The reason stays in counters and logs; a
 // ABOUTME: tenant facing answer must not show it, so no tenant learns about other tenants' traffic.
 package io.github.stevdrey.dokene.admission;
 

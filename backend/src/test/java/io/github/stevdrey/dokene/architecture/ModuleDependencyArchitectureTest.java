@@ -142,7 +142,7 @@ class ModuleDependencyArchitectureTest {
                                     && !javaClass.getPackageName().startsWith(ROOT + ".database")))
             .orShould().dependOnClassesThat().resideInAnyPackage("org.springframework.web..",
                     "org.springframework.http..", "jakarta.servlet..")
-            .because("ADR 0040: the admission budget is called by the send path and the scheduler, so it depends "
+            .because("ADR 0041: the admission budget is called by the send path and the scheduler, so it depends "
                     + "on neither, makes no provider call and has no HTTP surface");
 
     private static final ArchRule HTTP_PRIMITIVES_STAY_NEUTRAL = noClasses().that()
@@ -246,7 +246,7 @@ class ModuleDependencyArchitectureTest {
         ADMISSION_DEPENDS_ONLY_ON_TENANT_AND_DATABASE.check(production);
     }
 
-    /** Negative proof (ADR 0040): the package pattern really matches, so an admission class using messaging is reported. */
+    /** Negative proof (ADR 0041): the package pattern really matches, so an admission class using messaging is reported. */
     @Test
     void anAdmissionClassThatDependsOnMessagingFailsTheAdmissionRule() {
         JavaClasses fixture = new ClassFileImporter()

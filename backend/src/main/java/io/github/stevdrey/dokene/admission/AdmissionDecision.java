@@ -1,4 +1,4 @@
-// ABOUTME: What an admission answers (ADR 0040): Admitted, or Denied with a closed reason and the delay after which
+// ABOUTME: What an admission answers (ADR 0041): Admitted, or Denied with a closed reason and the delay after which
 // ABOUTME: asking again can succeed. Named apart from ProviderHealthGate.Admission, which is a different decision.
 package io.github.stevdrey.dokene.admission;
 

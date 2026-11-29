@@ -1,4 +1,4 @@
-// ABOUTME: Messaging's answer to the admission budget's SendSwitch port (ADR 0040): sending is allowed only while the
+// ABOUTME: Messaging's answer to the admission budget's SendSwitch port (ADR 0041): sending is allowed only while the
 // ABOUTME: global switch, the tenant switch and the integration state all permit it, read at the moment of asking.
 package io.github.stevdrey.dokene.messaging.application;
 

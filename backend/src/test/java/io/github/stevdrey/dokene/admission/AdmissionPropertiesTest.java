@@ -1,4 +1,4 @@
-// ABOUTME: Binds dokene.admission the way Spring Boot does (ADR 0040, spec 0024 AC-15): the documented defaults, every
+// ABOUTME: Binds dokene.admission the way Spring Boot does (ADR 0041, spec 0024 AC-15): the documented defaults, every
 // ABOUTME: setting, and the refusal of a value outside its bounds, which is what stops startup.
 package io.github.stevdrey.dokene.admission;
 

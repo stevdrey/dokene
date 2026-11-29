@@ -1,4 +1,4 @@
-// ABOUTME: The messaging side of the admission budget's SendSwitch port (ADR 0040, spec 0024 AC-7): sending is allowed
+// ABOUTME: The messaging side of the admission budget's SendSwitch port (ADR 0041, spec 0024 AC-7): sending is allowed
 // ABOUTME: only when the outbound safety control permits it, and each of its three blocks answers no.
 package io.github.stevdrey.dokene.messaging.application;
 

@@ -1,4 +1,4 @@
-// ABOUTME: Wires the admission budget (ADR 0040): binds and validates dokene.admission, builds the one policy from it
+// ABOUTME: Wires the admission budget (ADR 0041): binds and validates dokene.admission, builds the one policy from it
 // ABOUTME: and declares the telemetry, which counts only when a meter registry exists.
 package io.github.stevdrey.dokene.admission;
 

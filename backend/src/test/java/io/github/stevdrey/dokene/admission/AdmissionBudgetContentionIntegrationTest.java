@@ -1,4 +1,4 @@
-// ABOUTME: Races admissions on separate database connections against real PostgreSQL (ADR 0040, spec 0024 AC-9): the
+// ABOUTME: Races admissions on separate database connections against real PostgreSQL (ADR 0041, spec 0024 AC-9): the
 // ABOUTME: admitted total never passes the tenant minute, tenant day, candidate day or global minute limit.
 package io.github.stevdrey.dokene.admission;
 
@@ -30,11 +30,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+// This context has a pool size of its own and no other class shares it, so it is closed and not kept cached.
+@DirtiesContext
 class AdmissionBudgetContentionIntegrationTest {
     private static final Instant START = Instant.parse("2026-11-27T12:00:00Z");
     private static final int CALLERS = 12;

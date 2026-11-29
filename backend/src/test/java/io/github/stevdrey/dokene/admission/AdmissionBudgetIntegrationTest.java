@@ -1,4 +1,4 @@
-// ABOUTME: The admission budget against real PostgreSQL as the runtime role (ADR 0040, spec 0024): rows that live and
+// ABOUTME: The admission budget against real PostgreSQL as the runtime role (ADR 0041, spec 0024): rows that live and
 // ABOUTME: die with the caller's transaction, window edges, pruning under row level security, isolation and fail closed.
 package io.github.stevdrey.dokene.admission;
 
@@ -32,12 +32,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+// This context has a pool size of its own and no other class shares it, so it is closed and not kept cached.
+@DirtiesContext
 class AdmissionBudgetIntegrationTest {
     private static final Instant START = Instant.parse("2026-11-27T12:00:00Z");
     private static final Admitted ADMITTED = new Admitted();
@@ -296,6 +299,19 @@ class AdmissionBudgetIntegrationTest {
         assertThat(pausedUntil(tenantA)).containsExactly(START.plusSeconds(85));
         clock.set(START.plusSeconds(85));
         assertThat(send(budget, tenantA)).isEqualTo(ADMITTED);
+    }
+
+    /** covers: AC-8. Two instances compute their ends apart; the one computed first can be the one written last. */
+    @Test
+    void aThrottleSignalThatArrivesLateNeverShortensThePause() throws SQLException {
+        contexts.runWithTenantId(tenantA, () -> store.pause(tenantA, START.plusSeconds(85)));
+
+        contexts.runWithTenantId(tenantA, () -> store.pause(tenantA, START.plusSeconds(60)));
+
+        assertThat(pausedUntil(tenantA)).containsExactly(START.plusSeconds(85));
+        clock.set(START.plusSeconds(70));
+        assertThat(send(budget(settings(30, 500, 120, 25)), tenantA))
+                .isEqualTo(new Denied(AdmissionDenialReason.TENANT_PAUSED, Duration.ofSeconds(15)));
     }
 
     @Test

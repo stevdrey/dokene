@@ -1,4 +1,4 @@
-// ABOUTME: Binds dokene.admission (ADR 0040) with its defaults and validates it at startup: a value outside its
+// ABOUTME: Binds dokene.admission (ADR 0041) with its defaults and validates it at startup: a value outside its
 // ABOUTME: bounds, or a tenant day limit below the tenant minute limit, stops the application.
 package io.github.stevdrey.dokene.admission;
 

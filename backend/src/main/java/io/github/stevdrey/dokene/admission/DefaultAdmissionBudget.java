@@ -1,4 +1,4 @@
-// ABOUTME: The admission budget (ADR 0040): checks the caller's transaction and tenant, then runs the fixed order of
+// ABOUTME: The admission budget (ADR 0041): checks the caller's transaction and tenant, then runs the fixed order of
 // ABOUTME: switch, lock, pause, prune, counts and inserts through the store. Any state it cannot trust answers no.
 package io.github.stevdrey.dokene.admission;
 

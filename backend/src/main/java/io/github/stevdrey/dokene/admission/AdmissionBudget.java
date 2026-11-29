@@ -1,5 +1,5 @@
 // ABOUTME: The one port that decides whether a tenant may start a send or admit a follow up candidate right now
-// ABOUTME: (ADR 0040). Every instance counts against the same PostgreSQL state; a denial is a value, never an exception.
+// ABOUTME: (ADR 0041). Every instance counts against the same PostgreSQL state; a denial is a value, never an exception.
 package io.github.stevdrey.dokene.admission;
 
 import io.github.stevdrey.dokene.tenant.domain.TenantId;

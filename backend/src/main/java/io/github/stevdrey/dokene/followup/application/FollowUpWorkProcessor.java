@@ -22,8 +22,8 @@ import org.springframework.stereotype.Service;
  *
  * <ul>
  *   <li>Provider health (issue 469) gates the claim: {@code UNAVAILABLE} claims nothing, so no attempt is spent during
- *       an outage; {@code DEGRADED} or {@code UNKNOWN} (also when no health monitor is wired) claims one item as a
- *       probe.</li>
+ *       an outage; {@code DEGRADED} or {@code UNKNOWN} (also when no health monitor is wired or it fails) claims one
+ *       item, a single work claim that never probes the provider.</li>
  *   <li>A transient failure is retried after a capped, jittered backoff while attempts remain; once a handler reports
  *       {@code DEPENDENCY_UNAVAILABLE}, the batch's remaining claims are released the same way without being
  *       attempted.</li>

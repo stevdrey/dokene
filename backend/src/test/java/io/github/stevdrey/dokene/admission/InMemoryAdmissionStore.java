@@ -67,7 +67,7 @@ final class InMemoryAdmissionStore implements AdmissionStore, AdmissionStore.Ses
         if (pauseFailure != null) {
             throw pauseFailure;
         }
-        pauses.put(tenant, until);
+        pauses.merge(tenant, until, (current, incoming) -> incoming.isAfter(current) ? incoming : current);
     }
 
     @Override

@@ -1,4 +1,4 @@
-// ABOUTME: What the JDBC admission store raises when undoing its savepoint fails too (ADR 0040 §7, spec 0024 AC-10):
+// ABOUTME: What the JDBC admission store raises when undoing its savepoint fails too (ADR 0041 §7, spec 0024 AC-10):
 // ABOUTME: an outage is raised as an outage whichever failure shows it, and any other first failure stands.
 package io.github.stevdrey.dokene.admission;
 

@@ -1,4 +1,4 @@
-// ABOUTME: Counters and the denial log line of the admission budget (ADR 0040): dokene.admission.decisions tagged only
+// ABOUTME: Counters and the denial log line of the admission budget (ADR 0041): dokene.admission.decisions tagged only
 // ABOUTME: with kind, outcome and reason, and dokene.admission.store.failures. No tenant, message or customer value.
 package io.github.stevdrey.dokene.admission;
 

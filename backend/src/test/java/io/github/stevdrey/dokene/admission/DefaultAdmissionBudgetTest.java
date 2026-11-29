@@ -1,4 +1,4 @@
-// ABOUTME: The admission budget over an in memory store (ADR 0040, spec 0024): the fixed order of the steps, each
+// ABOUTME: The admission budget over an in memory store (ADR 0041, spec 0024): the fixed order of the steps, each
 // ABOUTME: denial reason with its retry delay, the switches, the tenant check, fail closed mapping and the pause.
 package io.github.stevdrey.dokene.admission;
 

@@ -1,4 +1,4 @@
-// ABOUTME: The pure admission rules (ADR 0040, spec 0024 AC-2 to AC-4 and AC-8): the effective tenant minute limit and
+// ABOUTME: The pure admission rules (ADR 0041, spec 0024 AC-2 to AC-4 and AC-8): the effective tenant minute limit and
 // ABOUTME: its reason, when a window is full, the retry delay at the edges and after a lowered limit, and the pause.
 package io.github.stevdrey.dokene.admission;
 

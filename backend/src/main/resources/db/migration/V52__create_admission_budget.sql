@@ -1,4 +1,4 @@
--- ABOUTME: Issue 459 (ADR 0040): the shared admission budget. One row per admitted send or candidate per tenant, one
+-- ABOUTME: Issue 459 (ADR 0041): the shared admission budget. One row per admitted send or candidate per tenant, one
 -- ABOUTME: timestamp per admitted send for the platform wide count, and one pause row per tenant the provider throttled.
 
 -- Expand only: a backend of the previous release never reads or writes these tables.

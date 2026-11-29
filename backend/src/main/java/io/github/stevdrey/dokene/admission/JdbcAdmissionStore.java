@@ -1,4 +1,4 @@
-// ABOUTME: JDBC AdmissionStore (ADR 0040): transaction scoped advisory locks, counts over the admission rows and the
+// ABOUTME: JDBC AdmissionStore (ADR 0041): transaction scoped advisory locks, counts over the admission rows and the
 // ABOUTME: pause upsert. Admission work runs under a JDBC savepoint of the caller's transaction on its own connection.
 package io.github.stevdrey.dokene.admission;
 
@@ -124,12 +124,16 @@ class JdbcAdmissionStore implements AdmissionStore {
         }
     }
 
-    /** A plain overwrite: a new signal moves the end of the pause, it never adds to it. */
+    /**
+     * A signal moves the end of the pause, it never adds to it. The later end is kept: instances compute the end
+     * before they write, so a signal that was computed first can arrive last and must not shorten the pause.
+     */
     @Override
     public void pause(TenantId tenant, Instant until) {
         ownTransaction.executeWithoutResult(status -> jdbc.update("""
                 INSERT INTO dokene.tenant_send_pauses (tenant_id, paused_until) VALUES (?, ?)
-                ON CONFLICT (tenant_id) DO UPDATE SET paused_until = EXCLUDED.paused_until
+                ON CONFLICT (tenant_id) DO UPDATE
+                SET paused_until = GREATEST(tenant_send_pauses.paused_until, EXCLUDED.paused_until)
                 """, tenant.value(), Timestamp.from(until)));
     }
 

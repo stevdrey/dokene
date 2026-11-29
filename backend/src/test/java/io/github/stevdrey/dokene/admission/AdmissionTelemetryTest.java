@@ -1,4 +1,4 @@
-// ABOUTME: The admission counters and denial log line (ADR 0040, spec 0024 AC-13): the exact tag sets, a line with
+// ABOUTME: The admission counters and denial log line (ADR 0041, spec 0024 AC-13): the exact tag sets, a line with
 // ABOUTME: the kind and reason and no identifier, and at most one line per kind and reason every ten seconds.
 package io.github.stevdrey.dokene.admission;
 

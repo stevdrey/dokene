@@ -1,4 +1,4 @@
-// ABOUTME: What the store read about one window of admissions (ADR 0040): how many rows count, and the admitted_at
+// ABOUTME: What the store read about one window of admissions (ADR 0041): how many rows count, and the admitted_at
 // ABOUTME: of the row whose leaving the window frees one unit, present only when the window is at or over its limit.
 package io.github.stevdrey.dokene.admission;
 

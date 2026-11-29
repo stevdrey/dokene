@@ -180,9 +180,9 @@ A value outside its bounds stops startup. Meters: `dokene.messaging.provider.hea
 
 A disable or revocation that commits after the claim cannot retract a call already in flight; it stops later sends only. Application duplicate suppression is not proof of exactly-once delivery by the provider. Live sending is off by default: the global switch `dokene.messaging.outbound.enabled` and each tenant's switch must both be on (see [Disabling and re enabling outbound sending](#disabling-and-re-enabling-outbound-sending)); the template schema check (#218) is in place.
 
-### Admission budget (ADR 0040, issue 459)
+### Admission budget (ADR 0041, issue 459)
 
-The shared admission budget ([ADR 0040](../adr/0040-shared-admission-budget.md)) is built and proven, and **nothing calls it yet**. Until the coordinated wiring change replaces `SendPolicyGate.requireRateBudget` with it, the per minute check above is the only send limit in force.
+The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is built and proven, and **nothing calls it yet**. Until the coordinated wiring change replaces `SendPolicyGate.requireRateBudget` with it, the per minute check above is the only send limit in force.
 
 `AdmissionBudget` (package `admission`) answers `Admitted` or `Denied(reason, retryAfter)`. A denial means "not attempted, try later"; it is never a failed attempt.
 
@@ -194,7 +194,7 @@ The shared admission budget ([ADR 0040](../adr/0040-shared-admission-budget.md))
 
 Caller contract for both admissions: an active read write transaction at `READ COMMITTED`, the tenant of the argument in the tenant context, one tenant per transaction, and no provider call before the commit. The rows an admission writes commit or roll back with the caller, so a rolled back send uses no budget. `recordProviderThrottle` is called after the provider answered, outside the claim transaction.
 
-The counts live in `tenant_budget_admissions`, `platform_send_admissions` and `tenant_send_pauses` (V51), so every instance enforces against the same numbers. A budget lock that cannot be taken within `lock-timeout`, or state that cannot be read or written, answers `STATE_UNAVAILABLE`.
+The counts live in `tenant_budget_admissions`, `platform_send_admissions` and `tenant_send_pauses` (V52), so every instance enforces against the same numbers. A budget lock that cannot be taken within `lock-timeout`, or state that cannot be read or written, answers `STATE_UNAVAILABLE`.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -202,7 +202,7 @@ The counts live in `tenant_budget_admissions`, `platform_send_admissions` and `t
 | `dokene.admission.send.tenant-per-day` | 500 | Per tenant per rolling 24 hours (at least `tenant-per-minute`). |
 | `dokene.admission.send.global-per-minute` | 120 | All tenants together per 60 seconds. |
 | `dokene.admission.send.tenant-share-percent` | 25 | The part of the global limit one tenant may use (1 to 100), rounded down, never below 1. |
-| `dokene.admission.send.throttle-pause` | 60s | How long a tenant's sends pause after a provider 429 (1s to 1h). A new signal moves the end; it never stacks. |
+| `dokene.admission.send.throttle-pause` | 60s | How long a tenant's sends pause after a provider 429 (1s to 1h). A new signal moves the end later; it never stacks and never shortens the pause. |
 | `dokene.admission.candidates.enabled` | false | Candidate admission is off unless this is true. Spring also reads `on`, `yes` and `1` as true. |
 | `dokene.admission.candidates.tenant-per-day` | 200 | Candidates per tenant per rolling 24 hours. |
 | `dokene.admission.lock-timeout` | 1s | Longest wait for a budget lock (100ms to 5s). |
