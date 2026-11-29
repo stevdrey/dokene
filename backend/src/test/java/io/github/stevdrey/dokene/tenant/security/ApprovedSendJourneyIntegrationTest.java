@@ -155,6 +155,7 @@ class ApprovedSendJourneyIntegrationTest {
 
     private MockMvc mvc;
     private Workspace workspace;
+    private Instant testStart;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -166,6 +167,7 @@ class ApprovedSendJourneyIntegrationTest {
         GRAPH.duringSend = () -> { };
         storeProviderHealth("HEALTHY", "now()");
         workspace = workspace();
+        testStart = Instant.now();
     }
 
     @Test
@@ -805,6 +807,54 @@ class ApprovedSendJourneyIntegrationTest {
     }
 
     /**
+     * covers: issue 496 (ADR 0041 point 3, spec 0024 AC-1 through the send route): the budget is asked before the
+     * provider health gate, in the claim transaction, so a send that gate refuses burns no budget.
+     */
+    @Test
+    void aSendTheHealthGateRefusesCountsNothingAgainstTheBudget() throws Exception {
+        mapTemplate("GENERAL_FOLLOW_UP");
+        Message message = approvedManualMessage(dueCustomer("Sara Pino"));
+        storeUnavailable("now() + interval '1 hour'", 1);
+
+        assertProblem(send(workspace.operator, message, "send-" + UUID.randomUUID()), 503, "PROVIDER_UNAVAILABLE");
+
+        assertThat(sendAdmissions(workspace)).isZero();
+        assertThat(platformAdmissionsSince(testStart)).isZero();
+        assertThat(GRAPH.sends(workspace)).isZero();
+    }
+
+    /**
+     * covers: issue 496 (ADR 0041 point 3): a request that probes runs the policy twice. The first pass rolls back,
+     * so the one send that goes out is counted once, for the tenant and for the platform.
+     */
+    @Test
+    void aSendAdmittedAfterAProbeIsCountedOnce() throws Exception {
+        mapTemplate("GENERAL_FOLLOW_UP");
+        Message message = approvedManualMessage(dueCustomer("Tomás Vera"));
+        storeProviderHealth("UNKNOWN", "NULL");
+
+        assertThat(body(send(workspace.operator, message, "send-" + UUID.randomUUID())).path("status").asString())
+                .isEqualTo("SENT");
+
+        assertThat(sendAdmissions(workspace)).isEqualTo(1);
+        assertThat(platformAdmissionsSince(testStart)).isEqualTo(1);
+    }
+
+    /** covers: issue 496 (ADR 0041 point 9): only a provider 429 pauses a tenant; other answers start no pause. */
+    @Test
+    void aSendMetaAcceptsOrFailsWithAServerErrorStartsNoPause() throws Exception {
+        mapTemplate("GENERAL_FOLLOW_UP");
+        assertThat(body(send(workspace.operator, approvedManualMessage(dueCustomer("Elsa Roca")),
+                "send-" + UUID.randomUUID())).path("status").asString()).isEqualTo("SENT");
+        GRAPH.sendReply = GraphStub.Reply.SERVER_ERROR;
+        assertThat(send(workspace.operator, approvedManualMessage(dueCustomer("Hugo Lema")),
+                "send-" + UUID.randomUUID()).getStatus()).isEqualTo(201);
+
+        assertThat(sendPauses(workspace)).isZero();
+        assertThat(sendAdmissions(workspace)).isEqualTo(2);
+    }
+
+    /**
      * covers: issue 496 (ADR 0041 point 7, spec 0024 AC-10 through the send route): budget state that cannot be read
      * fails closed as the same 429 RATE_LIMITED, with zero provider calls and the message still APPROVED.
      */
@@ -973,6 +1023,32 @@ class ApprovedSendJourneyIntegrationTest {
     /** Time passes by moving the stored cool down end, never by sleeping. */
     private void endCoolDown() {
         migrate("UPDATE dokene.provider_health SET cool_down_until = now() - interval '1 second'");
+    }
+
+    /** Admitted sends the budget holds for one workspace, read past row level security. */
+    private static int sendAdmissions(Workspace workspace) {
+        return count("SELECT count(*) FROM dokene.tenant_budget_admissions WHERE kind = 'SEND' AND tenant_id = '"
+                + workspace.tenant.id().value() + "'");
+    }
+
+    private static int sendPauses(Workspace workspace) {
+        return count("SELECT count(*) FROM dokene.tenant_send_pauses WHERE tenant_id = '"
+                + workspace.tenant.id().value() + "'");
+    }
+
+    /** The platform table has no tenant, so a test counts only the rows admitted since it started. */
+    private static int platformAdmissionsSince(Instant since) {
+        return count("SELECT count(*) FROM dokene.platform_send_admissions WHERE admitted_at >= '" + since + "'");
+    }
+
+    private static int count(String sql) {
+        try (Connection connection = migrationConnection();
+                var result = connection.createStatement().executeQuery(sql)) {
+            assertThat(result.next()).isTrue();
+            return result.getInt(1);
+        } catch (SQLException failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
     /** Time passes by moving the stored pause end, never by sleeping. */

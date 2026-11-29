@@ -25,8 +25,9 @@ import org.springframework.stereotype.Component;
 /**
  * Every input is re-read from authoritative state, never from the request: kill switches and integration, the stored
  * approval, the customer's contact policy and eligibility, the contact frequency bound, the current template mapping
- * and the approval fingerprint. The send budget (ADR 0041) is asked apart, last: see {@link #requireSendBudget}. The command it returns carries exactly the parameter format, names and
- * values of the binding whose fingerprint just matched, so what is sent is what was approved.
+ * and the approval fingerprint. The send budget (ADR 0041) is asked apart, last: see {@link #requireSendBudget}. The
+ * command it returns carries exactly the parameter format, names and values of the binding whose fingerprint just
+ * matched, so what is sent is what was approved.
  */
 @Component
 @EnableConfigurationProperties(MessagingDispatchProperties.class)

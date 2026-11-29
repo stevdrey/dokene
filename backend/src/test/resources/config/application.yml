@@ -1,6 +1,13 @@
 # ABOUTME: Test suite default for the denial audit bound (spec 0020): a budget no existing suite can reach, so the
 # ABOUTME: shared Spring context never suppresses a row by accident. Tests of the bound set 10 and 60 themselves.
+# Same for the global send cap of the admission budget (ADR 0041, issue 496): every integration class shares one
+# database, so all of them count against one minute. The share keeps a tenant's minute limit at 30; tests of the
+# caps build their own settings.
 dokene:
+  admission:
+    send:
+      global-per-minute: 100000
+      tenant-share-percent: 25
   audit:
     denial-limit:
       rows-per-key: 10000

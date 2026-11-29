@@ -10,9 +10,13 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
 
 class AdmissionPropertiesTest {
     private static final String PREFIX = "dokene.admission";
@@ -65,6 +69,32 @@ class AdmissionPropertiesTest {
                 PREFIX + ".send.tenant-per-day", "9"))).isInstanceOf(BindException.class);
         assertThat(bind(Map.of(PREFIX + ".send.tenant-per-minute", "10", PREFIX + ".send.tenant-per-day", "10"))
                 .send().tenantPerDay()).isEqualTo(10);
+    }
+
+    /**
+     * covers: issue 496 (ADR 0041): the shipped application.yml keeps the variable of the retired messaging setting
+     * as the tenant minute limit, so a deployment that tuned it keeps its one knob, and no longer declares the
+     * retired setting itself.
+     */
+    @Test
+    void theShippedConfigurationReadsTheTenantMinuteLimitFromTheExistingVariable() {
+        ApplicationContextRunner shipped = new ApplicationContextRunner()
+                .withUserConfiguration(ShippedSettings.class)
+                .withInitializer(new ConfigDataApplicationContextInitializer());
+
+        shipped.run(context -> {
+            assertThat(context.getBean(AdmissionProperties.class).send().tenantPerMinute()).isEqualTo(30);
+            assertThat(context.getEnvironment()
+                    .containsProperty("dokene.messaging.send-rate-per-tenant-per-minute")).isFalse();
+        });
+        shipped.withSystemProperties("DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE=7")
+                .run(context -> assertThat(context.getBean(AdmissionProperties.class).send().tenantPerMinute())
+                        .isEqualTo(7));
+    }
+
+    @Configuration
+    @EnableConfigurationProperties(AdmissionProperties.class)
+    static class ShippedSettings {
     }
 
     private static AdmissionProperties bind(Map<String, String> properties) {

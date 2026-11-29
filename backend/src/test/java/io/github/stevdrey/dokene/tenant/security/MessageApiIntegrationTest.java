@@ -62,6 +62,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -676,6 +677,48 @@ class MessageApiIntegrationTest {
                 .andExpect(jsonPath("$.contactRemoved").value(true));
     }
 
+    /**
+     * covers: issue 496 (ADR 0041 point 5 through the send route): two sends of one tenant started together for the
+     * single slot this class allows. Exactly one is admitted and reaches the provider, whichever wins. Nothing forces
+     * the two claims to overlap, so this proves the route's answer, not the lock: the contention proof is
+     * AdmissionBudgetContentionIntegrationTest (spec 0024 AC-9).
+     */
+    @Test
+    void twoSendsRacingForOneBudgetSlotAdmitExactlyOne() throws Exception {
+        safety.blockedWith = null;
+        provider.next = () -> new ProviderSendResult.RejectedPermanently(FailureCategory.TEMPLATE_REJECTED);
+        List<String> racing = new ArrayList<>();
+        for (String name : List.of("Ana Pérez", "Luis Mora")) {
+            if (!racing.isEmpty()) {
+                // A customer holds one open message at a time, so the second racer needs a customer of its own.
+                useFreshDueCustomer(name);
+            }
+            racing.add(submittedMessageId());
+            approve(operatorA, racing.getLast(), "approve-" + UUID.randomUUID(), "\"1\"", "{\"decision\":\"APPROVE\"}")
+                    .andExpect(status().isCreated());
+        }
+
+        List<CompletableFuture<Integer>> answers = racing.stream().map(messageId -> CompletableFuture.supplyAsync(
+                () -> {
+                    try {
+                        return send(operatorA, messageId, "s-" + UUID.randomUUID(), "\"2\"").andReturn()
+                                .getResponse().getStatus();
+                    } catch (Exception exception) {
+                        throw new IllegalStateException(exception);
+                    }
+                })).toList();
+        List<Integer> statuses = new ArrayList<>();
+        for (CompletableFuture<Integer> answer : answers) {
+            statuses.add(answer.get(30, TimeUnit.SECONDS));
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(201, 429);
+        assertThat(provider.calls()).hasSize(1);
+        assertThat(inContext(ownerA, () -> jdbc.queryForObject(
+                "SELECT count(*) FROM dokene.tenant_budget_admissions WHERE kind = 'SEND'", Integer.class)))
+                .isEqualTo(1);
+    }
+
     @Test
     void anAuditFailureRollsTheApprovalBack() throws Exception {
         String messageId = submittedMessageId();
@@ -747,6 +790,20 @@ class MessageApiIntegrationTest {
         var policy = inContext(ownerA, () -> contacts.get(customer.id()));
         inContext(ownerA, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP, status,
                 ContactIntentSource.CUSTOMER_WRITTEN, policy.version()));
+    }
+
+    /** Points the submit helpers at a new consenting, due customer of tenant A, as setUp does for the first one. */
+    private void useFreshDueCustomer(String name) throws Exception {
+        Instant now = Instant.now();
+        customer = inContext(ownerA, () -> customers.create(name, null,
+                List.of(new PhoneInput("8887" + String.format("%04d",
+                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+        contactId = customer.phones().getFirst().id();
+        setConsent(ConsentStatus.GRANTED);
+        inContext(ownerA, () -> purchases.record(customer.id(), now.minusSeconds(60), "Anchor purchase",
+                "anchor-" + UUID.randomUUID()));
+        inContext(ownerA, () -> followUps.configureCustomer(customer.id(), null, LocalDate.now(ZoneId.of("UTC")), 0));
+        policyVersion = inContext(ownerA, () -> followUps.evaluateSnapshot(customer.id())).policyVersion();
     }
 
     private String submittedMessageId() throws Exception {

@@ -1,7 +1,6 @@
 // ABOUTME: Manual dispatch (issue 138): claim (T6, T7, the attempt row) in one transaction, call the provider outside
 // ABOUTME: any transaction, then record the outcome (T8 to T11) in a second one. Never resends on its own.
 // ABOUTME: The provider health gate (ADR 0038) is the last policy step of the claim and may refuse or probe first.
-// ABOUTME: The shared admission budget (ADR 0041) is asked right before it; a provider 429 pauses that tenant.
 package io.github.stevdrey.dokene.messaging.application;
 
 import io.github.stevdrey.dokene.admission.AdmissionBudget;
@@ -51,6 +50,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * message stays SENDING until the outcome is recorded, so no second send can start (ADR 0023 §4.2, ADR 0028). A crash
  * or an outcome that cannot be recorded leaves that claim in place: sending for the message halts rather than risk a
  * duplicate, and reconciliation turns it into an unknown outcome for a human to resolve (T12).
+ *
+ * <p>The shared admission budget (ADR 0041) is asked in the claim right before the provider health gate, and a send
+ * the provider throttled pauses that tenant's sends once its outcome is recorded.
  */
 @Service
 public class OutboundDispatchService {
@@ -196,9 +198,10 @@ public class OutboundDispatchService {
     }
 
     /**
-     * A provider 429 on a send pauses that tenant's sends for a while (ADR 0041). Like the health signal it is
+     * A send the provider throttled pauses that tenant's sends for a while (ADR 0041). Like the health signal it is
      * reported once the send's own outcome is committed, outside the claim transaction and every send lock, on the
-     * request thread, which carries the tenant context the budget checks. The budget never throws.
+     * request thread, which carries the tenant context the budget checks. The budget never throws. An outcome that
+     * could not be recorded starts no pause: that is a database failure, where the pause could not be stored either.
      */
     private void pauseTenantWhenThrottled(TenantId tenant, Optional<ProviderSignalKind> signal) {
         if (signal.filter(kind -> kind == ProviderSignalKind.THROTTLED).isPresent()) {
@@ -235,8 +238,8 @@ public class OutboundDispatchService {
         }
 
         OutboundSendCommand send = gate.evaluate(member, customer, message, clock.instant());
-        // The send budget is asked last among the budget steps and holds its own locks to the commit (ADR 0041), so
-        // the rest of the policy never serializes sends. The clock is read after it: a claim that waited behind
+        // The send budget is asked last, after every other policy step, and holds its own locks to the commit
+        // (ADR 0041), so the rest of the policy never serializes sends. The clock is read after it: a claim that waited behind
         // another one dates its attempt from when it actually holds the budget.
         gate.requireSendBudget(member.tenantId());
         Instant now = clock.instant();
