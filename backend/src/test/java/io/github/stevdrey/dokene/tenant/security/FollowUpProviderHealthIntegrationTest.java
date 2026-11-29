@@ -111,9 +111,13 @@ class FollowUpProviderHealthIntegrationTest {
                 TenantRole.OWNER, now));
     }
 
-    /** The row is platform state shared by every suite on the database: leave it as V49 seeds it. */
     @AfterEach
     void restoreSeededHealth() throws Exception {
+        restoreSeededHealthRow();
+    }
+
+    /** The row is platform state shared by every suite on the database: leave it as V49 seeds it. */
+    static void restoreSeededHealthRow() throws SQLException {
         migrate("""
                 UPDATE dokene.provider_health
                 SET state = 'UNKNOWN', state_changed_at = now(), last_signal_at = NULL, last_signal_kind = NULL,
@@ -263,7 +267,7 @@ class FollowUpProviderHealthIntegrationTest {
     }
 
     /** Sets the one shared health row directly under the migration role; times come from the database. */
-    private static void storeHealth(String state, String lastSignalAt, String coolDownUntil) throws Exception {
+    static void storeHealth(String state, String lastSignalAt, String coolDownUntil) throws Exception {
         migrate("""
                 UPDATE dokene.provider_health
                 SET state = '%s', state_changed_at = now(), last_signal_at = %s,
@@ -274,7 +278,7 @@ class FollowUpProviderHealthIntegrationTest {
                 """.formatted(state, lastSignalAt, lastSignalAt, coolDownUntil));
     }
 
-    private static String storedHealth() throws SQLException {
+    static String storedHealth() throws SQLException {
         try (Connection connection = TenantSecurityIntegrationFixture.migrationConnection();
                 var result = connection.createStatement().executeQuery(
                         "SELECT row_to_json(h)::text FROM dokene.provider_health h")) {
