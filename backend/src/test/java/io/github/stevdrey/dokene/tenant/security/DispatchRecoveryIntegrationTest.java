@@ -287,8 +287,7 @@ class DispatchRecoveryIntegrationTest {
 
     @Test
     void anEnabledClaimTimeoutMustExceedTheDispatchDeadlineByTheMargin() {
-        MessagingDispatchProperties tenSeconds = new MessagingDispatchProperties(null, null, null,
-                Duration.ofSeconds(10));
+        MessagingDispatchProperties tenSeconds = new MessagingDispatchProperties(null, null, Duration.ofSeconds(10));
         // A claim's start is stamped before its commit and the call, so only a margin past the deadline is safe.
         for (Duration tooShort : List.of(Duration.ofSeconds(10), Duration.ofSeconds(11), Duration.ofSeconds(69))) {
             assertThatThrownBy(() -> processor(new DispatchRecoveryProperties(true, tooShort, null, null),

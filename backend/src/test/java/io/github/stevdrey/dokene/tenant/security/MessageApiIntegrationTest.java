@@ -89,7 +89,7 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest(properties = {"dokene.ai.provider=fake", "dokene.messaging.send-rate-per-tenant-per-minute=1"})
+@SpringBootTest(properties = {"dokene.ai.provider=fake", "dokene.admission.send.tenant-per-minute=1"})
 @Import({MappedGeneralFollowUpGateConfiguration.class, ScriptedMessagingProvider.Configuration.class})
 class MessageApiIntegrationTest {
     private static final String BODY = "Hola, queríamos saber cómo le ha ido con su compra. Quedamos atentos.";
@@ -281,7 +281,10 @@ class MessageApiIntegrationTest {
         assertThat(provider.calls()).isEmpty();
     }
 
-    /** ADR 0023 §4.4: the tenant send rate answers 429 with Retry-After (this class allows 1 attempt a minute). */
+    /**
+     * ADR 0023 §4.4, ADR 0041 (issue 496): a send the admission budget denies answers 429 with Retry-After, calls
+     * no provider and counts nowhere (this class allows a tenant 1 send a minute).
+     */
     @Test
     void theTenantSendRateAnswersTooManyRequestsWithRetryAfter() throws Exception {
         safety.blockedWith = null;
@@ -302,6 +305,9 @@ class MessageApiIntegrationTest {
         assertThat(Long.parseLong(refused.getHeader("Retry-After"))).isBetween(1L, 60L);
         assertThat(messageStatus(second)).isEqualTo(MessageStatus.APPROVED);
         assertThat(provider.calls()).hasSize(1);
+        assertThat(inContext(ownerA, () -> jdbc.queryForObject(
+                "SELECT count(*) FROM dokene.tenant_budget_admissions WHERE kind = 'SEND'", Integer.class)))
+                .isEqualTo(1);
     }
 
     @Test

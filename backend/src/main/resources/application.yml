@@ -120,7 +120,6 @@ dokene:
     # Manual dispatch send policy bounds (issue 138, ADR 0028); the kill switches below and per tenant decide whether a send may go out.
     max-send-attempts: ${DOKENE_MESSAGING_MAX_SEND_ATTEMPTS:3}
     min-contact-interval: ${DOKENE_MESSAGING_MIN_CONTACT_INTERVAL:24h}
-    send-rate-per-tenant-per-minute: ${DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE:30}
     send-timeout: ${DOKENE_MESSAGING_SEND_TIMEOUT:10s}
     provider-health:
       # Provider health gate (ADR 0038). mode is enforce or observe. enforce refuses a send with 503 PROVIDER_UNAVAILABLE
@@ -154,9 +153,10 @@ dokene:
     # together per minute, and holds each tenant to tenant-share-percent of that global cap. The counts live in
     # PostgreSQL, so every instance enforces against the same numbers, and state that cannot be read answers no.
     # Read once at startup: a change needs a restart of every instance. A value outside its bounds, or a
-    # tenant-per-day below tenant-per-minute, stops startup. Nothing calls the budget from the send path yet.
+    # tenant-per-day below tenant-per-minute, stops startup. It is the one limiter on a send (issue 496).
     send:
-      # The same variable as dokene.messaging.send-rate-per-tenant-per-minute, so a deployment has one knob.
+      # Keeps the variable of the retired dokene.messaging.send-rate-per-tenant-per-minute, so a deployment that
+      # tuned it keeps its one knob.
       # A deployment that raised it above the tenant-per-day default must raise tenant-per-day too, or startup stops.
       tenant-per-minute: ${DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE:30}
       tenant-per-day: ${DOKENE_ADMISSION_SEND_TENANT_PER_DAY:500}

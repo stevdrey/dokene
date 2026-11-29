@@ -739,8 +739,9 @@ class ApprovedSendJourneyIntegrationTest {
     }
 
     /**
-     * covers: spec 0023 AC-3, AC-17 (issue 472): throttling only ever degrades, so nobody is refused and another
-     * tenant's send still goes out.
+     * covers: spec 0023 AC-3, AC-17 (issue 472): throttling only ever degrades, so the health gate refuses nobody
+     * and another tenant's send still goes out. The tenant's own pause after a 429 (ADR 0041) is a separate decision
+     * with its own test below, so it is lifted between the sends here.
      */
     @Test
     void repeatedThrottlingOnlyDegradesAndAnotherTenantStillSends() throws Exception {
@@ -752,6 +753,7 @@ class ApprovedSendJourneyIntegrationTest {
             assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(201);
             assertThat(body(response).path("attempts")).hasSize(1);
             assertThat(healthState()).isEqualTo("DEGRADED");
+            endSendPause();
         }
         Workspace throttledTenant = workspace;
 
@@ -765,6 +767,64 @@ class ApprovedSendJourneyIntegrationTest {
         assertThat(GRAPH.sends(throttledTenant)).isEqualTo(4);
         assertThat(GRAPH.sends(workspace)).isEqualTo(1);
         assertThat(healthState()).isEqualTo("DEGRADED");
+    }
+
+    /**
+     * covers: issue 496 (ADR 0041 point 9, spec 0024 AC-8 through the send route): a provider 429 pauses that
+     * tenant's sends. The paused send answers 429 RATE_LIMITED with Retry-After and never reaches Meta, another
+     * tenant is not affected, and the same message goes out once the pause is over.
+     */
+    @Test
+    void aThrottledSendPausesThatTenantOnlyUntilThePauseEnds() throws Exception {
+        mapTemplate("GENERAL_FOLLOW_UP");
+        GRAPH.sendReply = GraphStub.Reply.THROTTLED;
+        Message throttled = approvedManualMessage(dueCustomer("Lola Marín"));
+        assertThat(send(workspace.operator, throttled, "send-" + UUID.randomUUID()).getStatus()).isEqualTo(201);
+        GRAPH.sendReply = GraphStub.Reply.ACCEPTED;
+        Message paused = approvedManualMessage(dueCustomer("Mateo Gil"));
+
+        MockHttpServletResponse refused = send(workspace.operator, paused, "send-" + UUID.randomUUID());
+
+        assertProblem(refused, 429, "RATE_LIMITED");
+        assertThat(Long.parseLong(refused.getHeader("Retry-After"))).isBetween(1L, 60L);
+        assertThat(refused.getContentAsString()).doesNotContain("TENANT_PAUSED");
+        assertThat(GRAPH.sends(workspace)).isEqualTo(1);
+        Workspace pausedTenant = workspace;
+
+        workspace = workspace();
+        mapTemplate("GENERAL_FOLLOW_UP");
+        Message other = approvedManualMessage(dueCustomer("Paula Rey"));
+        assertThat(body(send(workspace.operator, other, "send-" + UUID.randomUUID())).path("status").asString())
+                .isEqualTo("SENT");
+
+        workspace = pausedTenant;
+        endSendPause();
+        assertThat(body(send(workspace.operator, paused, "send-" + UUID.randomUUID())).path("status").asString())
+                .isEqualTo("SENT");
+        assertThat(GRAPH.sends(pausedTenant)).isEqualTo(2);
+    }
+
+    /**
+     * covers: issue 496 (ADR 0041 point 7, spec 0024 AC-10 through the send route): budget state that cannot be read
+     * fails closed as the same 429 RATE_LIMITED, with zero provider calls and the message still APPROVED.
+     */
+    @Test
+    void unreadableBudgetStateRefusesTheSendAsRateLimitedWithoutCallingMeta() throws Exception {
+        mapTemplate("GENERAL_FOLLOW_UP");
+        Message message = approvedManualMessage(dueCustomer("Nuria Sanz"));
+        migrate("REVOKE SELECT ON TABLE dokene.tenant_budget_admissions FROM dokene_runtime");
+        try {
+            MockHttpServletResponse refused = send(workspace.operator, message, "send-" + UUID.randomUUID());
+
+            assertProblem(refused, 429, "RATE_LIMITED");
+            assertThat(refused.getHeader("Retry-After")).isNotNull();
+            assertThat(refused.getContentAsString()).doesNotContain("STATE_UNAVAILABLE");
+        } finally {
+            migrate("GRANT SELECT ON TABLE dokene.tenant_budget_admissions TO dokene_runtime");
+        }
+        assertThat(GRAPH.sends(workspace)).isZero();
+        assertThat(body(send(workspace.operator, message, "send-" + UUID.randomUUID())).path("status").asString())
+                .isEqualTo("SENT");
     }
 
     /** The same journey with provider health only observed: the state is tracked and no send is refused or probed. */
@@ -913,6 +973,11 @@ class ApprovedSendJourneyIntegrationTest {
     /** Time passes by moving the stored cool down end, never by sleeping. */
     private void endCoolDown() {
         migrate("UPDATE dokene.provider_health SET cool_down_until = now() - interval '1 second'");
+    }
+
+    /** Time passes by moving the stored pause end, never by sleeping. */
+    private void endSendPause() {
+        migrate("UPDATE dokene.tenant_send_pauses SET paused_until = now() - interval '1 second'");
     }
 
     private void expireProbeLease() {

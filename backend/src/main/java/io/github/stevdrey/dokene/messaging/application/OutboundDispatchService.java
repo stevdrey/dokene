@@ -1,8 +1,10 @@
 // ABOUTME: Manual dispatch (issue 138): claim (T6, T7, the attempt row) in one transaction, call the provider outside
 // ABOUTME: any transaction, then record the outcome (T8 to T11) in a second one. Never resends on its own.
 // ABOUTME: The provider health gate (ADR 0038) is the last policy step of the claim and may refuse or probe first.
+// ABOUTME: The shared admission budget (ADR 0041) is asked right before it; a provider 429 pauses that tenant.
 package io.github.stevdrey.dokene.messaging.application;
 
+import io.github.stevdrey.dokene.admission.AdmissionBudget;
 import io.github.stevdrey.dokene.customer.application.CustomerRepository;
 import io.github.stevdrey.dokene.customer.domain.Customer;
 import io.github.stevdrey.dokene.customer.domain.CustomerId;
@@ -25,6 +27,7 @@ import io.github.stevdrey.dokene.tenant.application.CurrentMembershipAuthorizer;
 import io.github.stevdrey.dokene.tenant.application.TenantAccessDeniedException;
 import io.github.stevdrey.dokene.tenant.application.TenantContext;
 import io.github.stevdrey.dokene.tenant.application.TenantContextProvider;
+import io.github.stevdrey.dokene.tenant.domain.TenantId;
 import io.github.stevdrey.dokene.tenant.domain.TenantPermission;
 import java.time.Clock;
 import java.time.Instant;
@@ -65,6 +68,7 @@ public class OutboundDispatchService {
     private final MessageAuditPort audit;
     private final ProviderHealthRecorder health;
     private final ProviderHealthGate healthGate;
+    private final AdmissionBudget budget;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
@@ -72,7 +76,8 @@ public class OutboundDispatchService {
             CustomerRepository customers, SendPolicyGate gate, MessagingProvider provider,
             FollowUpTouchRecorder touches, MessageCommandSupport support, CurrentMembershipAuthorizer members,
             TenantContextProvider contexts, MessageAuditPort audit, ProviderHealthRecorder health,
-            ProviderHealthGate healthGate, PlatformTransactionManager transactionManager, Clock clock) {
+            ProviderHealthGate healthGate, AdmissionBudget budget, PlatformTransactionManager transactionManager,
+            Clock clock) {
         this.messages = Objects.requireNonNull(messages);
         this.idempotency = Objects.requireNonNull(idempotency);
         this.customers = Objects.requireNonNull(customers);
@@ -85,6 +90,7 @@ public class OutboundDispatchService {
         this.audit = Objects.requireNonNull(audit);
         this.health = Objects.requireNonNull(health);
         this.healthGate = Objects.requireNonNull(healthGate);
+        this.budget = Objects.requireNonNull(budget);
         this.transactions = new TransactionTemplate(Objects.requireNonNull(transactionManager));
         this.clock = Objects.requireNonNull(clock);
     }
@@ -112,7 +118,7 @@ public class OutboundDispatchService {
                 status -> claim(context, command.messageId(), ifMatch, key, Pass.FIRST, status));
         if (claim instanceof Claim.NeedsProbe(TenantContext member, SenderRevision sender)) {
             healthGate.probe(MessagingProviderKey.META_WHATSAPP, member, sender);
-            // From the start again: locks, every policy step, the rate check and the health check. The message, the
+            // From the start again: locks, every policy step, the send budget and the health check. The message, the
             // approval or the budget may have changed while the probe ran.
             claim = transactions.execute(
                     status -> claim(context, command.messageId(), ifMatch, key, Pass.AFTER_PROBE, status));
@@ -128,6 +134,7 @@ public class OutboundDispatchService {
         try {
             CommandResult recorded = transactions.execute(status -> record(started, call.result()));
             recordHealthSignal(call.signal());
+            pauseTenantWhenThrottled(started.member().tenantId(), call.signal());
             return recorded;
         } catch (RuntimeException exception) {
             // The provider may have accepted; the STARTED attempt stays as the record of that, blocking any resend.
@@ -188,6 +195,17 @@ public class OutboundDispatchService {
         }
     }
 
+    /**
+     * A provider 429 on a send pauses that tenant's sends for a while (ADR 0041). Like the health signal it is
+     * reported once the send's own outcome is committed, outside the claim transaction and every send lock, on the
+     * request thread, which carries the tenant context the budget checks. The budget never throws.
+     */
+    private void pauseTenantWhenThrottled(TenantId tenant, Optional<ProviderSignalKind> signal) {
+        if (signal.filter(kind -> kind == ProviderSignalKind.THROTTLED).isPresent()) {
+            budget.recordProviderThrottle(tenant);
+        }
+    }
+
     /** One transaction: idempotency, customer then message lock, the full send policy, T6, T7 and the attempt row. */
     private Claim claim(TenantContext context, UUID messageId, long ifMatch, String key, Pass pass,
             TransactionStatus transaction) {
@@ -217,14 +235,13 @@ public class OutboundDispatchService {
         }
 
         OutboundSendCommand send = gate.evaluate(member, customer, message, clock.instant());
-        // The tenant rate bound is checked last and alone under its lock, and the clock is read after taking it: a
-        // claim that waited behind another one counts the window and dates its attempt from when it actually holds
-        // the budget, while the rest of the policy never serializes a tenant's sends (ADR 0024 §5).
-        messages.acquireSendBudgetLock(tenantId);
+        // The send budget is asked last among the budget steps and holds its own locks to the commit (ADR 0041), so
+        // the rest of the policy never serializes sends. The clock is read after it: a claim that waited behind
+        // another one dates its attempt from when it actually holds the budget.
+        gate.requireSendBudget(member.tenantId());
         Instant now = clock.instant();
-        gate.requireRateBudget(tenantId, now);
         // The last policy step, before the first write (ADR 0038): a refusal raises and rolls back, so the message
-        // keeps its state, its version and its attempt count, and the tenant's send rate counts nothing.
+        // keeps its state, its version and its attempt count, and the admitted budget rows vanish with it.
         if (healthGate.admit(MessagingProviderKey.META_WHATSAPP, pass) == Admission.PROBE) {
             transaction.setRollbackOnly();
             return new Claim.NeedsProbe(member, send.expectedSender());

@@ -2,6 +2,8 @@
 // ABOUTME: message locks in the transaction that commits the attempt row. Fails closed: a refusal calls no provider.
 package io.github.stevdrey.dokene.messaging.application;
 
+import io.github.stevdrey.dokene.admission.AdmissionBudget;
+import io.github.stevdrey.dokene.admission.AdmissionDecision;
 import io.github.stevdrey.dokene.customer.domain.Customer;
 import io.github.stevdrey.dokene.messaging.domain.ApprovalDecision;
 import io.github.stevdrey.dokene.messaging.domain.ApprovalFingerprint;
@@ -12,37 +14,38 @@ import io.github.stevdrey.dokene.messaging.domain.MessagingErrorCode;
 import io.github.stevdrey.dokene.messaging.domain.MessagingRefusedException;
 import io.github.stevdrey.dokene.messaging.domain.OutboundMessage;
 import io.github.stevdrey.dokene.tenant.application.TenantContext;
+import io.github.stevdrey.dokene.tenant.domain.TenantId;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
  * Every input is re-read from authoritative state, never from the request: kill switches and integration, the stored
- * approval, the customer's contact policy and eligibility, the contact frequency and tenant rate bounds, the current
- * template mapping and the approval fingerprint. The command it returns carries exactly the parameter format, names and
+ * approval, the customer's contact policy and eligibility, the contact frequency bound, the current template mapping
+ * and the approval fingerprint. The send budget (ADR 0041) is asked apart, last: see {@link #requireSendBudget}. The command it returns carries exactly the parameter format, names and
  * values of the binding whose fingerprint just matched, so what is sent is what was approved.
  */
 @Component
 @EnableConfigurationProperties(MessagingDispatchProperties.class)
 public class SendPolicyGate {
-    private static final Duration RATE_WINDOW = Duration.ofMinutes(1);
-
     private final OutboundMessageRepository messages;
     private final MessageSendGuards guards;
     private final ApprovalBindingAssembler bindings;
     private final OutboundSafetyControl safety;
+    private final AdmissionBudget budget;
     private final MessagingDispatchProperties properties;
 
     public SendPolicyGate(OutboundMessageRepository messages, MessageSendGuards guards,
-            ApprovalBindingAssembler bindings, OutboundSafetyControl safety, MessagingDispatchProperties properties) {
+            ApprovalBindingAssembler bindings, OutboundSafetyControl safety, AdmissionBudget budget,
+            MessagingDispatchProperties properties) {
         this.messages = Objects.requireNonNull(messages);
         this.guards = Objects.requireNonNull(guards);
         this.bindings = Objects.requireNonNull(bindings);
         this.safety = Objects.requireNonNull(safety);
+        this.budget = Objects.requireNonNull(budget);
         this.properties = Objects.requireNonNull(properties);
     }
 
@@ -58,7 +61,7 @@ public class SendPolicyGate {
     /**
      * Steps 3 to 11 in ADR order; steps 1 and 2 (context and {@code MESSAGE_SEND}) are the caller's, which resolved
      * {@code context} from the membership as it is under the customer lock. The caller holds the customer then the
-     * message row lock. The tenant send rate is not part of this: see {@link #requireRateBudget}.
+     * message row lock. The send budget is not part of this: see {@link #requireSendBudget}.
      */
     public OutboundSendCommand evaluate(TenantContext context, Customer customer, OutboundMessage message,
             Instant now) {
@@ -93,7 +96,7 @@ public class SendPolicyGate {
         guards.check(customer, message.contactId(), message.action(), message.templateIntent(), message.body(),
                 message.locale(), Optional.empty());
 
-        // Step 8 and the ADR 0024 §5 contact frequency bound; the tenant rate is requireRateBudget, checked last.
+        // Step 8 and the ADR 0024 §5 contact frequency bound; the send budget is requireSendBudget, asked last.
         Duration interval = properties.minContactInterval();
         if (!interval.isZero()
                 && messages.sentToCustomerSince(message.tenantId(), message.customerId(), now.minus(interval))) {
@@ -117,20 +120,17 @@ public class SendPolicyGate {
     }
 
     /**
-     * The ADR 0024 §5 tenant rate bound, the last policy step before the claim writes. The caller holds the tenant send
-     * budget lock ({@link OutboundMessageRepository#acquireSendBudgetLock}) and read {@code now} after taking it, and
-     * dates its attempt with that same {@code now}, so concurrent sends cannot all pass the count and a claim that
-     * waited counts the window from when it actually holds the budget. Refuses with {@code RATE_LIMITED} and the
-     * delay until the oldest counted attempt leaves the sliding window.
+     * The shared admission budget (ADR 0041), the last budget step before the claim writes and the one limiter on a
+     * send: tenant minute, tenant share, tenant day, global minute, the pause after a provider 429 and the switches.
+     * The caller is inside its claim transaction with this tenant in context and makes no provider call before it
+     * commits; an admitted send counts only if that transaction commits. Every denial, unreadable budget state
+     * included, is the same {@code RATE_LIMITED} with the delay of the denial: the reason stays in the budget's
+     * counters and logs, so no tenant learns about other tenants' traffic.
      */
-    public void requireRateBudget(UUID tenantId, Instant now) {
-        Objects.requireNonNull(tenantId, "Tenant id is required");
-        Objects.requireNonNull(now, "Time is required");
-        Instant windowStart = now.minus(RATE_WINDOW);
-        if (messages.countAttemptsStartedSince(tenantId, windowStart) >= properties.sendRatePerTenantPerMinute()) {
-            Instant frees = messages.oldestAttemptStartedSince(tenantId, windowStart)
-                    .map(oldest -> oldest.plus(RATE_WINDOW)).orElse(now.plus(RATE_WINDOW));
-            throw new MessagingRateLimitedException(Duration.between(now, frees));
+    public void requireSendBudget(TenantId tenant) {
+        Objects.requireNonNull(tenant, "Tenant is required");
+        if (budget.admitSend(tenant) instanceof AdmissionDecision.Denied denied) {
+            throw new MessagingRateLimitedException(denied.retryAfter());
         }
     }
 

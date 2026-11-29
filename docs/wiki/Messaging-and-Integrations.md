@@ -150,7 +150,6 @@ Send policy bounds:
 | --- | --- | --- |
 | `dokene.messaging.max-send-attempts` | 3 | `SEND_ATTEMPTS_EXHAUSTED` |
 | `dokene.messaging.min-contact-interval` | 24h | `CONTACT_FREQUENCY_EXCEEDED` |
-| `dokene.messaging.send-rate-per-tenant-per-minute` | 30 | `429 RATE_LIMITED` with `Retry-After` |
 | `dokene.messaging.send-timeout` | 10s | Past the deadline the provider call is interrupted and its outcome is unknown |
 | `dokene.messaging.outbound.enabled` | false | `OUTBOUND_DISABLED_GLOBALLY` for every tenant while off; bound once at startup, so a change needs a restart (spec 0008) |
 
@@ -180,9 +179,9 @@ A value outside its bounds stops startup. Meters: `dokene.messaging.provider.hea
 
 A disable or revocation that commits after the claim cannot retract a call already in flight; it stops later sends only. Application duplicate suppression is not proof of exactly-once delivery by the provider. Live sending is off by default: the global switch `dokene.messaging.outbound.enabled` and each tenant's switch must both be on (see [Disabling and re enabling outbound sending](#disabling-and-re-enabling-outbound-sending)); the template schema check (#218) is in place.
 
-### Admission budget (ADR 0041, issue 459)
+### Admission budget (ADR 0041, issues 459 and 496)
 
-The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is built and proven, and **nothing calls it yet**. Until the coordinated wiring change replaces `SendPolicyGate.requireRateBudget` with it, the per minute check above is the only send limit in force.
+The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is the one rate limiter on a send. The claim asks it last, right before the provider health gate (`SendPolicyGate.requireSendBudget`), and every denial, whatever its reason, answers `429 RATE_LIMITED` with `Retry-After`, calls no provider and counts nowhere. A send that Meta answers with a 429 pauses that tenant's sends for `throttle-pause`. It replaced `dokene.messaging.send-rate-per-tenant-per-minute`, which no longer exists. The scheduler does not call `admitCandidate` yet.
 
 `AdmissionBudget` (package `admission`) answers `Admitted` or `Denied(reason, retryAfter)`. A denial means "not attempted, try later"; it is never a failed attempt.
 
@@ -198,7 +197,7 @@ The counts live in `tenant_budget_admissions`, `platform_send_admissions` and `t
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `dokene.admission.send.tenant-per-minute` | 30 | The tenant's own limit per 60 seconds. Reads `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE`, the same variable as the current check. |
+| `dokene.admission.send.tenant-per-minute` | 30 | The tenant's own limit per 60 seconds. Reads `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE`, the variable of the retired messaging setting. |
 | `dokene.admission.send.tenant-per-day` | 500 | Per tenant per rolling 24 hours (at least `tenant-per-minute`). |
 | `dokene.admission.send.global-per-minute` | 120 | All tenants together per 60 seconds. |
 | `dokene.admission.send.tenant-share-percent` | 25 | The part of the global limit one tenant may use (1 to 100), rounded down, never below 1. |
