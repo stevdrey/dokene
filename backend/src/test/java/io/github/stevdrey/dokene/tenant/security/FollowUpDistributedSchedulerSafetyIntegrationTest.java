@@ -121,6 +121,8 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
     private static final FollowUpWorkHandler RECORD_ONLY = new RecordOnlyFollowUpWorkHandler();
+    /** Unique per run: tenants are fresh per test, so a JVM-wide counter never repeats a number within a tenant. */
+    private static final AtomicInteger PHONE_SUFFIX = new AtomicInteger();
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) throws Exception {
@@ -604,10 +606,25 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         return new FollowUpSchedulerProperties(true, generation, processing, null, 500, 5, null, null, worker);
     }
 
-    /** Only this test's tenants, through the real V51 finder, so other tests' tenants are never touched. */
+    /**
+     * Only this test's tenants, through the real V51 finder, so other tests' tenants are never touched. The finder is
+     * followed along its keyset cursor to the end, because the shared database may hold more tenants than one page.
+     */
     private FollowUpSchedulingTenants onlyThese(Set<TenantId> mine) {
-        return (after, limit) -> after.isPresent() ? List.of()
-                : schedulingTenants.activeTenantsAfter(Optional.empty(), 500).stream().filter(mine::contains).toList();
+        return (after, limit) -> {
+            if (after.isPresent()) {
+                return List.of();
+            }
+            List<TenantId> found = new ArrayList<>();
+            Optional<TenantId> cursor = Optional.empty();
+            List<TenantId> page;
+            do {
+                page = schedulingTenants.activeTenantsAfter(cursor, 500);
+                page.stream().filter(mine::contains).forEach(found::add);
+                cursor = page.isEmpty() ? cursor : Optional.of(page.getLast());
+            } while (page.size() == 500);
+            return found;
+        };
     }
 
     private static <T> ObjectProvider<T> beans(Class<T> type, T bean) {
@@ -630,7 +647,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
 
     private Customer consentedCustomer(TenantContext context, String name) throws Exception {
         Customer customer = inContext(context, () -> customers.create(name, null, List.of(new PhoneInput(
-                "8888" + String.format("%04d", Math.floorMod(UUID.randomUUID().hashCode(), 10000)), "CR", true))));
+                "8888" + String.format("%04d", PHONE_SUFFIX.getAndIncrement() % 10000), "CR", true))));
         var policy = inContext(context, () -> contacts.get(customer.id()));
         UUID contactId = customer.phones().getFirst().id();
         inContext(context, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
