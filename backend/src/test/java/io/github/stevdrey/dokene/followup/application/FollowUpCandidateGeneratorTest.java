@@ -9,6 +9,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.github.stevdrey.dokene.customer.domain.CustomerId;
 import io.github.stevdrey.dokene.followup.domain.FollowUpCandidate;
 import io.github.stevdrey.dokene.followup.domain.FollowUpStatus;
@@ -31,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.function.BooleanSupplier;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class FollowUpCandidateGeneratorTest {
@@ -119,6 +124,58 @@ class FollowUpCandidateGeneratorTest {
         assertThat(result.admissionDenied()).isTrue();
         assertThat(savepoints).containsExactly("create", "rollback");
         verify(candidates, never()).recordDueCandidates(any(), any(), anyInt());
+    }
+
+    /**
+     * The flag is scan-level: the first admission is asked before due cycles are evaluated, so an idle tenant whose
+     * budget is off or full is reported as denied without any insert, and nothing is spent.
+     */
+    @Test
+    void anIdleTenantRefusedBeforeEvaluationIsReportedDeniedWithoutAnInsert() {
+        when(tenants.findById(tenantId)).thenReturn(Optional.of(tenant(TenantStatus.ACTIVE)));
+        when(candidates.recordDueCandidates(tenantId, NOW, 5)).thenReturn(List.of());
+        budget.set(0);
+
+        FollowUpCandidateGeneration result = generator(5).generate(tenantId);
+
+        assertThat(result.recorded()).isEmpty();
+        assertThat(result.admissionDenied()).isTrue();
+        assertThat(budget).hasValue(0);
+        assertThat(admitted).isEmpty();
+        verify(candidates, never()).recordDueCandidates(any(), any(), anyInt());
+    }
+
+    /** ADR 0041 decision 11: no generator log line ties a tenant id to an admission denial, at any level. */
+    @Test
+    void admissionDenialsAreNeverLoggedWithTheTenantId() {
+        Logger logger = (Logger) LoggerFactory.getLogger(FollowUpCandidateGenerator.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        Level previous = logger.getLevel();
+        logger.setLevel(Level.TRACE);
+        logger.addAppender(events);
+        try {
+            when(tenants.findById(tenantId)).thenReturn(Optional.of(tenant(TenantStatus.ACTIVE)));
+            when(candidates.recordDueCandidates(tenantId, NOW, 5)).thenReturn(List.of(candidate(TODAY)));
+            budget.set(0);
+            assertThat(generator(5).generate(tenantId).admissionDenied()).isTrue();
+            assertThat(events.list).isEmpty();
+
+            // A partial admission keeps the operational INFO line for what was recorded, with nothing on admission.
+            when(candidates.recordDueCandidates(tenantId, NOW, 5))
+                    .thenReturn(List.of(candidate(TODAY), candidate(TODAY), candidate(TODAY)));
+            when(candidates.recordDueCandidates(tenantId, NOW, 2))
+                    .thenReturn(List.of(candidate(TODAY), candidate(TODAY)));
+            budget.set(2);
+            assertThat(generator(5).generate(tenantId).admissionDenied()).isTrue();
+            assertThat(events.list).singleElement().satisfies(event -> {
+                assertThat(event.getLevel()).isEqualTo(Level.INFO);
+                assertThat(event.getFormattedMessage()).contains("recorded=2").doesNotContainIgnoringCase("admission");
+            });
+        } finally {
+            logger.detachAppender(events);
+            logger.setLevel(previous);
+        }
     }
 
     @Test

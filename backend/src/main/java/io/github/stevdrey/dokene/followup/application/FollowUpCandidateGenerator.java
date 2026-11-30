@@ -70,11 +70,10 @@ public class FollowUpCandidateGenerator {
         FollowUpCandidateGeneration result = contexts.callWithTenantId(tenantId,
                 () -> transactions.execute(status -> scan(tenantId, evaluatedAt, batchSize)));
         if (!result.recorded().isEmpty()) {
-            log.info("Follow-up candidates recorded; tenantId={}, recorded={}, batchFull={}, admissionDenied={}",
-                    tenantId.value(), result.recorded().size(), result.batchFull(), result.admissionDenied());
-        } else if (result.admissionDenied()) {
-            // The budget writes its own rate-limited denial line; this one would repeat on every tick.
-            log.debug("Follow-up candidate scan denied by the admission budget; tenantId={}", tenantId.value());
+            // Admission denials are not logged here: the budget's own telemetry reports them without identifiers
+            // (ADR 0041 decision 11), so no line ties a tenant id to a denial.
+            log.info("Follow-up candidates recorded; tenantId={}, recorded={}, batchFull={}", tenantId.value(),
+                    result.recorded().size(), result.batchFull());
         }
         return result;
     }

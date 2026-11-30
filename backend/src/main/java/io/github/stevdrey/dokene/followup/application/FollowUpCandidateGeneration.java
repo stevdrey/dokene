@@ -11,8 +11,10 @@ import java.util.Objects;
 /**
  * @param batchFull {@code true} when the scan recorded a full batch, so more due cycles may remain; {@code false} does
  *        not prove that none remain, because a concurrent scan may have recorded some of the cycles this one skipped
- * @param admissionDenied {@code true} when the candidate budget refused at least one due cycle (issue 499), so that
- *        cycle stays due for a later scan; {@code recorded} then holds only the admitted ones
+ * @param admissionDenied {@code true} when candidate admission denied or limited the scan (issue 499); {@code recorded}
+ *        then holds only the admitted candidates and any refused cycle stays due. The first admission is asked before
+ *        due cycles are evaluated, so a refusal of it does not prove that any cycle was due: it is not a backlog
+ *        signal
  */
 public record FollowUpCandidateGeneration(TenantId tenantId, Instant evaluatedAt, Outcome outcome,
         List<FollowUpCandidate> recorded, boolean batchFull, boolean admissionDenied) {
