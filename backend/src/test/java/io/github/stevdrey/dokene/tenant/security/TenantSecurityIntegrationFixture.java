@@ -39,8 +39,17 @@ public final class TenantSecurityIntegrationFixture {
     static final String TENANT_CONTEXT_SIGNING_KEY = randomSigningKey();
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(ComposeImages.postgres());
     private static final AtomicBoolean DATABASE_ROLES_CREATED = new AtomicBoolean();
+    private static final TestPhoneAllocator TEST_PHONES = new TestPhoneAllocator();
 
     private TenantSecurityIntegrationFixture() {
+    }
+
+    /**
+     * A valid CR mobile number never handed out before in this JVM. Phones are unique per tenant, so tests must not
+     * mix these with hardcoded {@code 8888NNNN} numbers in the same tenant; exhaustion fails fast instead of wrapping.
+     */
+    static String uniqueTestPhone() {
+        return TEST_PHONES.next();
     }
 
     public static void configure(DynamicPropertyRegistry registry) throws SQLException {

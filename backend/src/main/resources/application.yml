@@ -149,12 +149,36 @@ dokene:
       claim-timeout: ${DOKENE_MESSAGING_RECOVERY_CLAIM_TIMEOUT:10m}
       batch-size: ${DOKENE_MESSAGING_RECOVERY_BATCH_SIZE:50}
       interval: ${DOKENE_MESSAGING_RECOVERY_INTERVAL:1m}
+  admission:
+    # Shared admission budget (ADR 0041): caps sends per tenant per minute and per rolling day, caps all tenants
+    # together per minute, and holds each tenant to tenant-share-percent of that global cap. The counts live in
+    # PostgreSQL, so every instance enforces against the same numbers, and state that cannot be read answers no.
+    # Read once at startup: a change needs a restart of every instance. A value outside its bounds, or a
+    # tenant-per-day below tenant-per-minute, stops startup. Nothing calls the budget from the send path yet; recurring
+    # follow-up generation counts every candidate it records against candidates.tenant-per-day (issue 499).
+    send:
+      # The same variable as dokene.messaging.send-rate-per-tenant-per-minute, so a deployment has one knob.
+      # A deployment that raised it above the tenant-per-day default must raise tenant-per-day too, or startup stops.
+      tenant-per-minute: ${DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE:30}
+      tenant-per-day: ${DOKENE_ADMISSION_SEND_TENANT_PER_DAY:500}
+      global-per-minute: ${DOKENE_ADMISSION_SEND_GLOBAL_PER_MINUTE:120}
+      tenant-share-percent: ${DOKENE_ADMISSION_SEND_TENANT_SHARE_PERCENT:25}
+      # How long a tenant's sends pause after the provider throttled it.
+      throttle-pause: ${DOKENE_ADMISSION_SEND_THROTTLE_PAUSE:60s}
+    candidates:
+      # Off unless the deployment sets it to true (on, yes and 1 also bind as true): while off, no follow up
+      # candidate is admitted, so the scheduler's generation stage records nothing (issue 499).
+      enabled: ${DOKENE_ADMISSION_CANDIDATES_ENABLED:false}
+      tenant-per-day: ${DOKENE_ADMISSION_CANDIDATES_TENANT_PER_DAY:200}
+    lock-timeout: ${DOKENE_ADMISSION_LOCK_TIMEOUT:1s}
+    prune-batch: ${DOKENE_ADMISSION_PRUNE_BATCH:500}
   follow-up:
     scheduler:
       # Recurring candidate generation and work processing (issue 463, ADR 0040). Off by default; read once at startup,
       # so changing a switch needs a restart. It never approves, creates or sends a message. Enable it only once the
-      # budget admission adapter (issue 459) is wired, the Phase 4 certification (issue 466) passed and the operator
-      # approved it. Provider health (ADR 0038) is already read through FollowUpProviderHealthAdapter (issue 481).
+      # Phase 4 certification (issue 466) passed and the operator approved it. Provider health (ADR 0038) is read
+      # through FollowUpProviderHealthAdapter (issue 481); generation records only candidates the admission budget
+      # admits (issue 499), so it also needs dokene.admission.candidates.enabled.
       enabled: ${DOKENE_FOLLOW_UP_SCHEDULER_ENABLED:false}
       # Kill switches beneath the master switch: either stage can be stopped on its own; with both off, ticks list no
       # tenant. In Phase 4, processing completes each due cycle for good (ADR 0040 "Enabling"): a later effectful
@@ -237,7 +261,12 @@ dokene:
 
 server:
   shutdown: graceful
-  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
+  request:
+    header:
+      forwarded:
+        # none or framework; anything else stops startup (spec 0019). The pre Boot 4.2 server.forward-headers-strategy
+        # (SERVER_FORWARD_HEADERS_STRATEGY) is refused too, so a leftover setting cannot go unnoticed.
+        strategy: ${SERVER_REQUEST_HEADER_FORWARDED_STRATEGY:none}
   servlet:
     session:
       timeout: ${DOKENE_SESSION_TIMEOUT:30m}

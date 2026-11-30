@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -209,7 +210,7 @@ class OutboundKillSwitchIntegrationTest {
         private Customer eligibleCustomer(TenantContext owner, String name) throws Exception {
             Instant now = Instant.now();
             Customer created = inContext(owner, () -> customers.create(name, null, List.of(new PhoneInput(
-                    "8888" + String.format("%04d", Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                    uniqueTestPhone(), "CR", true))));
             UUID phone = created.phones().getFirst().id();
             inContext(owner, () -> contacts.changeConsent(created.id(), phone, ContactChannel.WHATSAPP,
                     ConsentStatus.GRANTED, ContactIntentSource.CUSTOMER_WRITTEN, contacts.get(created.id()).version()));

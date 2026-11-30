@@ -12,8 +12,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.server.autoconfigure.ForwardedHeaderStrategy;
 import org.springframework.boot.web.server.autoconfigure.ServerProperties;
-import org.springframework.boot.web.server.autoconfigure.ServerProperties.ForwardHeadersStrategy;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -33,14 +33,14 @@ class HttpsOriginHstsIntegrationTest {
     @Autowired
     private ServerProperties serverProperties;
 
-    ForwardHeadersStrategy strategy() {
-        return ForwardHeadersStrategy.NONE;
+    ForwardedHeaderStrategy strategy() {
+        return ForwardedHeaderStrategy.NONE;
     }
 
     /** Guards the subclass: without this, both classes could silently run under the same strategy. */
     @Test
     void runsUnderTheStrategyItNames() {
-        assertThat(serverProperties.getForwardHeadersStrategy()).isEqualTo(strategy());
+        assertThat(serverProperties.getRequest().getHeader().getForwarded().getStrategy()).isEqualTo(strategy());
     }
 
     /** covers: AC-6. The main chain, then the webhook chain; no includeSubDomains and no preload. */

@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.security.config.Customizer;
@@ -166,8 +167,18 @@ class TenantSecurityConfiguration {
                 .configureMessageConverters(converters -> converters
                         .addCustomConverter(new FormHttpMessageConverter())
                         .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))
-                .defaultStatusHandler(new OAuth2ErrorResponseErrorHandler())
+                .defaultStatusHandler(HttpStatusCode::isError, tokenEndpointErrorHandler())
                 .build();
+    }
+
+    /**
+     * Spring Security's OAuth2 error handling through the status handler form that replaces the
+     * {@code ResponseErrorHandler} overload deprecated in Spring Framework 7.1. Its {@code hasError} is the default
+     * handler's, an error status, which is the predicate above.
+     */
+    private static RestClient.ResponseSpec.ErrorHandler tokenEndpointErrorHandler() {
+        OAuth2ErrorResponseErrorHandler oauth2Errors = new OAuth2ErrorResponseErrorHandler();
+        return (request, response) -> oauth2Errors.handleError(request.getURI(), request.getMethod(), response);
     }
 
     /** Lets the OIDC session registry follow session id changes and forget destroyed sessions. */

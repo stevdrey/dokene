@@ -296,7 +296,7 @@ class FollowUpWorkLedgerMultiProcessIntegrationTest {
             inContext(() -> followUps.configureCustomer(customer, 7, today, 0));
         }
         new FollowUpCandidateGenerator(candidates, tenants, contexts, new FollowUpCandidateProperties(100),
-                transactionManager, Clock.fixed(now, ZoneOffset.UTC)).generate(tenant.id());
+                admitted -> true, transactionManager, Clock.fixed(now, ZoneOffset.UTC)).generate(tenant.id());
         FollowUpWorkLedger ledger = new FollowUpWorkLedger(repository, contexts,
                 new FollowUpWorkProperties(100, Duration.ofSeconds(10), 3), transactionManager,
                 Clock.fixed(now, ZoneOffset.UTC));
