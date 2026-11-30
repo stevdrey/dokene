@@ -3,6 +3,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -643,7 +644,7 @@ class FollowUpWorkLedgerIntegrationTest {
 
     private Customer consentedCustomer(TenantContext context, String name) throws Exception {
         Customer customer = inContext(context, () -> customers.create(name, null, List.of(new PhoneInput(
-                "8888" + String.format("%04d", Math.floorMod(UUID.randomUUID().hashCode(), 10000)), "CR", true))));
+                uniqueTestPhone(), "CR", true))));
         var policy = inContext(context, () -> contacts.get(customer.id()));
         UUID contactId = customer.phones().getFirst().id();
         inContext(context, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,

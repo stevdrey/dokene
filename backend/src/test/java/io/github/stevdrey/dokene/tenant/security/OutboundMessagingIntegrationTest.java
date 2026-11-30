@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -147,8 +148,7 @@ class OutboundMessagingIntegrationTest {
         ownerB = context(seedMembership(memberships, contexts, tenantB.id(), new IdentityId(UUID.randomUUID()),
                 TenantRole.OWNER, now));
         customer = inContext(ownerA, () -> customers.create("Messaging customer", null,
-                List.of(new PhoneInput("8888" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         contactId = customer.phones().getFirst().id();
         var policy = inContext(ownerA, () -> contacts.get(customer.id()));
         inContext(ownerA, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
@@ -483,9 +483,8 @@ class OutboundMessagingIntegrationTest {
         assertThat(message.contactId()).isEqualTo(contactId);
 
         Customer current = inContext(ownerA, () -> customers.get(customer.id()));
-        // Same valid CR mobile prefix as setUp, a different suffix, so the edit is a real number change.
-        String originalSuffix = current.phones().getFirst().e164().substring(current.phones().getFirst().e164().length() - 4);
-        String replacement = "8888" + String.format("%04d", (Integer.parseInt(originalSuffix) + 1) % 10000);
+        // A fresh number from the shared counter, never the setUp one, so the edit is a real number change.
+        String replacement = uniqueTestPhone();
         Customer edited = inContext(ownerA, () -> customers.update(customer.id(), current.version(),
                 current.displayName(), current.notes(), List.of(new PhoneInput(replacement, "CR", true))));
         assertThat(edited.phones()).hasSize(1);
@@ -562,8 +561,7 @@ class OutboundMessagingIntegrationTest {
         // AC-13 recovery: reject skips the contact guard, which frees the one open slot for a fresh submit.
         OutboundMessage stranded = inContext(ownerA, () -> commands.submit(submit(BODY, "st-" + UUID.randomUUID()))).message();
         Customer current = inContext(ownerA, () -> customers.get(customer.id()));
-        String originalSuffix = current.phones().getFirst().e164().substring(current.phones().getFirst().e164().length() - 4);
-        String replacement = "8888" + String.format("%04d", (Integer.parseInt(originalSuffix) + 2) % 10000);
+        String replacement = uniqueTestPhone();
         Customer edited = inContext(ownerA, () -> customers.update(customer.id(), current.version(),
                 current.displayName(), current.notes(), List.of(new PhoneInput(replacement, "CR", true))));
         UUID replacementContactId = edited.phones().getFirst().id();

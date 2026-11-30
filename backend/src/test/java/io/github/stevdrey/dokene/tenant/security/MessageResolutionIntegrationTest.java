@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -147,8 +148,7 @@ class MessageResolutionIntegrationTest {
         viewerA = member(tenantA, TenantRole.VIEWER);
         adminB = member(tenantB, TenantRole.ADMIN);
         customer = inContext(ownerA, () -> customers.create("Ana Pérez", null,
-                List.of(new PhoneInput("8888" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         contactId = customer.phones().getFirst().id();
         var policy = inContext(ownerA, () -> contacts.get(customer.id()));
         inContext(ownerA, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
