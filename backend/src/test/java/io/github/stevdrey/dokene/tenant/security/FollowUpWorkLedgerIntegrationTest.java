@@ -622,7 +622,7 @@ class FollowUpWorkLedgerIntegrationTest {
 
     private void generateAt(Tenant tenant, Instant instant) {
         new FollowUpCandidateGenerator(candidates, tenants, contexts, new FollowUpCandidateProperties(100),
-                transactionManager, Clock.fixed(instant, ZoneOffset.UTC)).generate(tenant.id());
+                admitted -> true, transactionManager, Clock.fixed(instant, ZoneOffset.UTC)).generate(tenant.id());
     }
 
     private void dueCustomers(TenantContext context, Tenant tenant, int count) throws Exception {

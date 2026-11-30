@@ -235,7 +235,7 @@ class FollowUpProviderHealthIntegrationTest {
             dueCustomer("Health customer " + index, index);
         }
         new FollowUpCandidateGenerator(candidates, tenants, contexts, new FollowUpCandidateProperties(100),
-                transactionManager, Clock.fixed(now, ZoneOffset.UTC)).generate(tenant.id());
+                admitted -> true, transactionManager, Clock.fixed(now, ZoneOffset.UTC)).generate(tenant.id());
         assertThat(new FollowUpWorkLedger(repository, contexts, new FollowUpWorkProperties(20, Duration.ofSeconds(30),
                 3), transactionManager, Clock.fixed(now, ZoneOffset.UTC)).enqueue(tenant.id())).isEqualTo(count);
     }

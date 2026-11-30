@@ -182,7 +182,7 @@ A disable or revocation that commits after the claim cannot retract a call alrea
 
 ### Admission budget (ADR 0041, issue 459)
 
-The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is built and proven, and **nothing calls it yet**. Until the coordinated wiring change replaces `SendPolicyGate.requireRateBudget` with it, the per minute check above is the only send limit in force.
+The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is built and proven. **The send path does not call it yet**: until the coordinated wiring change replaces `SendPolicyGate.requireRateBudget` with it, the per minute check above is the only send limit in force. Recurring follow-up generation does call it (issue 499): each candidate it records is admitted with `admitCandidate`, and a refused cycle stays due for a later scan. While `dokene.admission.candidates.enabled` is off, the default, the scheduler's generation stage records nothing. `dokene.admission.decisions` counts decisions, including candidate admissions a scan later undid with its savepoint, so it can show more admitted candidates than were kept; the kept count is the `CANDIDATE` rows of `tenant_budget_admissions`.
 
 `AdmissionBudget` (package `admission`) answers `Admitted` or `Denied(reason, retryAfter)`. A denial means "not attempted, try later"; it is never a failed attempt.
 

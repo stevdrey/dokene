@@ -475,7 +475,7 @@ class FollowUpSchedulerIntegrationTest {
 
     private FollowUpCandidateGenerator generator(Clock clock) {
         return new FollowUpCandidateGenerator(candidates, tenants, contexts, new FollowUpCandidateProperties(100),
-                transactionManager, clock);
+                admitted -> true, transactionManager, clock);
     }
 
     private FollowUpWorkLedger ledger(Clock clock) {
