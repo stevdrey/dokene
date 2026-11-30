@@ -27,6 +27,13 @@ import io.github.stevdrey.dokene.customer.domain.CustomerId;
 import io.github.stevdrey.dokene.followup.application.FollowUpCandidateGeneration;
 import io.github.stevdrey.dokene.followup.application.FollowUpCandidateGenerator;
 import io.github.stevdrey.dokene.followup.application.FollowUpCandidateRepository;
+import io.github.stevdrey.dokene.followup.application.FollowUpSchedulerProperties;
+import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordinator;
+import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordinator.TickSummary;
+import io.github.stevdrey.dokene.followup.application.FollowUpWorkAdmission;
+import io.github.stevdrey.dokene.followup.application.FollowUpWorkHandler;
+import io.github.stevdrey.dokene.followup.application.FollowUpWorkProcessor;
+import io.github.stevdrey.dokene.followup.application.FollowUpWorkProperties;
 import io.github.stevdrey.dokene.followup.application.FollowUpService;
 import io.github.stevdrey.dokene.followup.application.FollowUpWorkLedger;
 import io.github.stevdrey.dokene.followup.domain.FollowUpCandidate;
@@ -45,6 +52,7 @@ import io.github.stevdrey.dokene.tenant.domain.TenantRepository;
 import io.github.stevdrey.dokene.tenant.domain.TenantRole;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -60,6 +68,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
@@ -93,6 +102,10 @@ class FollowUpCandidateBudgetIntegrationTest {
     @Autowired FollowUpCandidateGenerator generator;
     @Autowired FollowUpCandidateRepository candidates;
     @Autowired FollowUpWorkLedger ledger;
+    @Autowired FollowUpWorkProcessor processor;
+    @Autowired FollowUpWorkHandler handler;
+    @Autowired FollowUpWorkProperties work;
+    @Autowired ObjectProvider<FollowUpWorkAdmission> workAdmission;
     @Autowired AdmissionBudget budget;
     @Autowired FollowUpService followUps;
     @Autowired ContactPolicyService contacts;
@@ -243,6 +256,33 @@ class FollowUpCandidateBudgetIntegrationTest {
             assertThat(item.attempts()).isZero();
             assertThat(item.lastFailure()).isEmpty();
         });
+    }
+
+    @Test
+    void schedulerTicksInTheProductionCompositionNeverRecordMoreThanTheBudget() throws Exception {
+        Tenant tenant = tenant("Budget tick");
+        dueCustomers(tenant, 5);
+        // The application's generator, ledger, processor and handler. Only the tenant page is this test's, so other
+        // classes' tenants are never visited; no work admission bean exists, so each tick admits its batch.
+        FollowUpSchedulingCoordinator coordinator = new FollowUpSchedulingCoordinator(
+                (after, limit) -> after.isPresent() ? List.of() : List.of(tenant.id()), generator, ledger, processor,
+                handler, workAdmission, contexts,
+                new FollowUpSchedulerProperties(true, true, true, null, 50, 5, null, null, "budget-tick"), work,
+                Clock.systemUTC());
+
+        List<TickSummary> ticks = new ArrayList<>();
+        for (int tick = 0; tick < 4; tick++) {
+            ticks.add(coordinator.tick());
+        }
+
+        assertThat(workAdmission.getIfAvailable()).isNull();
+        assertThat(ticks).extracting(TickSummary::outcome).containsOnly(TickSummary.Outcome.RAN);
+        assertThat(ticks).extracting(TickSummary::candidatesRecorded).containsExactly(DAILY_BUDGET, 0, 0, 0);
+        assertThat(ticks.stream().mapToInt(TickSummary::itemsEnqueued).sum()).isEqualTo(DAILY_BUDGET);
+        assertThat(ticks).allSatisfy(summary -> assertThat(summary.failures()).isZero());
+        assertThat(ledger.items(tenant.id(), 100)).hasSize(DAILY_BUDGET)
+                .allSatisfy(item -> assertThat(item.attempts()).isLessThanOrEqualTo(1));
+        assertThat(admissions(tenant)).isEqualTo(DAILY_BUDGET);
     }
 
     private Tenant tenant(String name) {

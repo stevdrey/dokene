@@ -101,7 +101,20 @@ public class JdbcFollowUpCandidateRepository implements FollowUpCandidateReposit
         }
         Boolean kept = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
             Savepoint savepoint = connection.setSavepoint();
-            if (work.getAsBoolean()) {
+            boolean keep;
+            try {
+                keep = work.getAsBoolean();
+            } catch (RuntimeException failure) {
+                // Undone here, so a caller that survives the failure never keeps a partial insert or its admissions.
+                try {
+                    connection.rollback(savepoint);
+                    connection.releaseSavepoint(savepoint);
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
+            }
+            if (keep) {
                 connection.releaseSavepoint(savepoint);
                 return true;
             }

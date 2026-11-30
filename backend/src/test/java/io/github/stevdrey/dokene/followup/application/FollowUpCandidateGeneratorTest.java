@@ -107,7 +107,7 @@ class FollowUpCandidateGeneratorTest {
     }
 
     @Test
-    void aDenialOfTheFirstCandidateRecordsNothingAndSpendsNothing() {
+    void aDenialOfTheFirstAdmissionSkipsTheInsertAndSpendsNothing() {
         when(tenants.findById(tenantId)).thenReturn(Optional.of(tenant(TenantStatus.ACTIVE)));
         when(candidates.recordDueCandidates(tenantId, NOW, 5)).thenReturn(List.of(candidate(TODAY)));
         budget.set(0);
@@ -118,19 +118,22 @@ class FollowUpCandidateGeneratorTest {
         assertThat(result.recorded()).isEmpty();
         assertThat(result.admissionDenied()).isTrue();
         assertThat(savepoints).containsExactly("create", "rollback");
-        verify(candidates).recordDueCandidates(tenantId, NOW, 5);
+        verify(candidates, never()).recordDueCandidates(any(), any(), anyInt());
     }
 
     @Test
-    void aScanThatRecordsNothingAsksTheBudgetNothing() {
+    void aScanWithNothingDueUndoesItsOneAdmissionAndSpendsNothing() {
         when(tenants.findById(tenantId)).thenReturn(Optional.of(tenant(TenantStatus.ACTIVE)));
         when(candidates.recordDueCandidates(tenantId, NOW, 5)).thenReturn(List.of());
+        budget.set(4);
 
         FollowUpCandidateGeneration result = generator(5).generate(tenantId);
 
         assertThat(result.recorded()).isEmpty();
         assertThat(result.admissionDenied()).isFalse();
         assertThat(admitted).isEmpty();
+        assertThat(budget).hasValue(4);
+        assertThat(savepoints).containsExactly("create", "rollback");
     }
 
     @Test

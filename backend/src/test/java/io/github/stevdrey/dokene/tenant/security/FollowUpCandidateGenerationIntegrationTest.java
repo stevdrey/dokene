@@ -120,6 +120,34 @@ class FollowUpCandidateGenerationIntegrationTest {
         assertThat(generate(tenantA, Instant.now()).recorded()).hasSize(1);
     }
 
+    /** Issue 499: a failure inside the savepoint undoes what it wrote, even for a caller that survives the failure. */
+    @Test
+    void aFailureUnderTheSavepointUndoesItsInsertBeforeItIsRaised() throws Exception {
+        Customer customer = consentedCustomer(contextA, "Savepoint customer");
+        LocalDate today = LocalDate.ofInstant(Instant.now(), ZoneOffset.UTC);
+        inContext(contextA, () -> followUps.configureCustomer(customer.id(), 30, today.minusDays(1), 0));
+
+        Integer kept = contexts.callWithTenantId(tenantA.id(), () -> new TransactionTemplate(transactionManager)
+                .execute(status -> {
+                    try {
+                        candidates.underSavepoint(() -> {
+                            assertThat(candidates.recordDueCandidates(tenantA.id(), Instant.now(), 10)).hasSize(1);
+                            throw new IllegalStateException("budget failure");
+                        });
+                    } catch (RuntimeException expected) {
+                        // The repository's exception translation may wrap it; the caller survives either way and
+                        // its transaction stays usable.
+                        assertThat(expected).hasRootCauseMessage("budget failure");
+                    }
+                    int left = candidates.findCandidates(tenantA.id(), 10).size();
+                    status.setRollbackOnly();
+                    return left;
+                }));
+
+        assertThat(kept).isZero();
+        assertThat(stored(tenantA)).isEmpty();
+    }
+
     @Test
     void usesTheTenantCalendarAcrossADaylightSavingTransition() throws Exception {
         inContext(contextA, () -> followUps.configureTenant(1, NEW_YORK, 0));

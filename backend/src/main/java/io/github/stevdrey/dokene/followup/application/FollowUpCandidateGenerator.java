@@ -31,7 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * ADR 0041 amendment). The insert and its admissions run under a savepoint; when the budget admits only the first
  * {@code n} candidates, the savepoint is rolled back, taking the insert and those admissions with it, and the scan
  * records again at most {@code n}. So exactly the candidates that commit are counted, a denied cycle stays due for a
- * later scan, and a scan that records nothing spends nothing.
+ * later scan, and a scan that records nothing spends nothing. The first admission is asked before the insert, so a
+ * budget that is off or already full costs no insert.
  */
 @Service
 @EnableConfigurationProperties(FollowUpCandidateProperties.class)
@@ -68,9 +69,12 @@ public class FollowUpCandidateGenerator {
         int batchSize = properties.batchSize();
         FollowUpCandidateGeneration result = contexts.callWithTenantId(tenantId,
                 () -> transactions.execute(status -> scan(tenantId, evaluatedAt, batchSize)));
-        if (!result.recorded().isEmpty() || result.admissionDenied()) {
+        if (!result.recorded().isEmpty()) {
             log.info("Follow-up candidates recorded; tenantId={}, recorded={}, batchFull={}, admissionDenied={}",
                     tenantId.value(), result.recorded().size(), result.batchFull(), result.admissionDenied());
+        } else if (result.admissionDenied()) {
+            // The budget writes its own rate-limited denial line; this one would repeat on every tick.
+            log.debug("Follow-up candidate scan denied by the admission budget; tenantId={}", tenantId.value());
         }
         return result;
     }
@@ -92,6 +96,11 @@ public class FollowUpCandidateGenerator {
                         FollowUpCandidateGeneration.Outcome.SCANNED, round.recorded,
                         round.recorded.size() >= batchSize, denied);
             }
+            if (round.nothingDue) {
+                // The one admission asked before the insert was undone with the savepoint.
+                return new FollowUpCandidateGeneration(tenantId, evaluatedAt,
+                        FollowUpCandidateGeneration.Outcome.SCANNED, List.of(), false, denied);
+            }
             denied = true;
             if (round.admitted == 0) {
                 return new FollowUpCandidateGeneration(tenantId, evaluatedAt,
@@ -102,20 +111,31 @@ public class FollowUpCandidateGenerator {
         }
     }
 
-    /** One insert of at most {@code limit} candidates and their admissions, under one savepoint. */
+    /**
+     * One insert of at most {@code limit} candidates and their admissions, under one savepoint. The first admission is
+     * asked before the insert, so a budget that is off or full costs no insert at all.
+     */
     private final class Round {
         private final int limit;
         private List<FollowUpCandidate> recorded = List.of();
         private int admitted;
+        private boolean nothingDue;
 
         private Round(int limit) {
             this.limit = limit;
         }
 
-        /** Whether every candidate recorded was admitted. */
+        /** Whether every candidate recorded was admitted; {@code false} also undoes an admission nothing used. */
         private boolean recordAndAdmit(TenantId tenantId, Instant evaluatedAt) {
+            if (!admission.admit(tenantId)) {
+                return false;
+            }
             recorded = candidates.recordDueCandidates(tenantId, evaluatedAt, limit);
-            admitted = admittedPrefix(tenantId, recorded.size());
+            if (recorded.isEmpty()) {
+                nothingDue = true;
+                return false;
+            }
+            admitted = 1 + admittedPrefix(tenantId, recorded.size() - 1);
             return admitted == recorded.size();
         }
     }

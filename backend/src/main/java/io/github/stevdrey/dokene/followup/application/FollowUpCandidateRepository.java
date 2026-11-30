@@ -33,7 +33,7 @@ public interface FollowUpCandidateRepository {
      * Runs {@code work} under a savepoint of the caller's transaction (issue 499). When it answers {@code false},
      * everything it wrote, candidates and budget admissions alike, is rolled back to the savepoint and the transaction
      * stays usable; when it answers {@code true}, the savepoint is released and its writes commit with the caller.
-     * An exception leaves the savepoint to the caller's rollback.
+     * An exception from {@code work} rolls back to the savepoint as well and is then rethrown.
      *
      * @return what {@code work} answered
      * @throws IllegalStateException when no transaction is active
