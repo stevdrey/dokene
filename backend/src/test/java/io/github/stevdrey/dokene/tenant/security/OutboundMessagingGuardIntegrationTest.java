@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -285,7 +286,10 @@ class OutboundMessagingGuardIntegrationTest {
         OutboundMessage message = pendingMessage();
         OutboundMessage stored = inContext(ownerA, () -> messages.findById(tenantA.id().value(), message.id()))
                 .orElseThrow();
-        Map<String, String> rewrites = Map.of("body", "'Otro texto'", "recipient_phone", "'+50688880000'",
+        // A number never allocated before, so the recipient rewrite is a real change in any test order.
+        String otherPhone = "+506" + uniqueTestPhone();
+        assertThat(otherPhone).isNotEqualTo(stored.recipientPhone());
+        Map<String, String> rewrites = Map.of("body", "'Otro texto'", "recipient_phone", "'" + otherPhone + "'",
                 "action", "'REWRITTEN'", "template_intent", "'REWRITTEN'", "locale", "'en-US'",
                 "customer_id", "gen_random_uuid()", "contact_id", "gen_random_uuid()");
 
@@ -462,7 +466,7 @@ class OutboundMessagingGuardIntegrationTest {
     }
 
     private static String uniqueLocalNumber() {
-        return "8888" + String.format("%04d", Math.abs(UUID.randomUUID().hashCode()) % 10000);
+        return uniqueTestPhone();
     }
 
     private SubmitMessageCommand submit(Customer target, UUID contact, String idempotencyKey) throws Exception {

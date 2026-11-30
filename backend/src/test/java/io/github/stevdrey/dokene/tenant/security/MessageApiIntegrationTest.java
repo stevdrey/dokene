@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -151,8 +152,7 @@ class MessageApiIntegrationTest {
         viewerA = member(tenantA, TenantRole.VIEWER);
         ownerB = member(tenantB, TenantRole.OWNER);
         customer = inContext(ownerA, () -> customers.create("Ana Pérez", null,
-                List.of(new PhoneInput("8888" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         contactId = customer.phones().getFirst().id();
         setConsent(ConsentStatus.GRANTED);
         inContext(ownerA, () -> purchases.record(customer.id(), now.minusSeconds(60), "Anchor purchase",
@@ -659,11 +659,8 @@ class MessageApiIntegrationTest {
 
         // Replacing the phone deletes the snapshotted contact row without touching the message version.
         Customer current = inContext(ownerA, () -> customers.get(customer.id()));
-        String phone = current.phones().getFirst().e164();
-        int suffix = Integer.parseInt(phone.substring(phone.length() - 4));
         inContext(ownerA, () -> customers.update(customer.id(), current.version(), current.displayName(),
-                current.notes(), List.of(new PhoneInput("8888" + String.format("%04d", (suffix + 3) % 10000), "CR",
-                        true))));
+                current.notes(), List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
 
         mvc.perform(get("/api/messages/" + messageId).with(user(ownerA)).header("X-Tenant-Id", tenant(tenantA))
                         .header("If-None-Match", "\"1\""))

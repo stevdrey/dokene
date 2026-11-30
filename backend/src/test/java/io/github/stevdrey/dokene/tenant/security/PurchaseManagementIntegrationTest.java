@@ -4,6 +4,7 @@ import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegratio
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.runtimeConnection;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -72,7 +73,7 @@ class PurchaseManagementIntegrationTest {
         contextA = context(seedMembership(memberships, contexts, tenantA.id(), new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
         contextB = context(seedMembership(memberships, contexts, tenantB.id(), new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
         customerA = inContext(contextA, () -> customers.create("Purchase customer", null,
-                List.of(new PhoneInput("8888" + String.format("%04d", Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
     }
 
     @Test

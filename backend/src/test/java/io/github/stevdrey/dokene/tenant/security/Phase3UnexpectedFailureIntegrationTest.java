@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -235,8 +236,7 @@ class Phase3UnexpectedFailureIntegrationTest {
         Instant now = Instant.now();
         inContext(() -> followUps.configureTenant(30, ZoneId.of("UTC"), 0));
         Customer customer = inContext(() -> customers.create("Unexpected failure customer", null, List.of(
-                new PhoneInput("8888" + String.format("%04d", Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR",
-                        true))));
+                new PhoneInput(uniqueTestPhone(), "CR", true))));
         UUID contactId = customer.phones().getFirst().id();
         inContext(() -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
                 ConsentStatus.GRANTED, ContactIntentSource.CUSTOMER_WRITTEN, contacts.get(customer.id()).version()));
