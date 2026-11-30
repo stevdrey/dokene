@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Issue: [#459](https://github.com/stevdrey/dokene/issues/459), part of epic [#457](https://github.com/stevdrey/dokene/issues/457). This decision delivers the budget and its port. Nothing calls the port from the send path or the scheduler yet: that wiring is a separate coordinated change, and until it lands the per minute check in `SendPolicyGate.requireRateBudget` ([ADR 0028](0028-manual-dispatch-claim-and-last-moment-send-gate.md)) is the only limit that enforces.
+Accepted. Issue: [#459](https://github.com/stevdrey/dokene/issues/459), part of epic [#457](https://github.com/stevdrey/dokene/issues/457). This decision delivers the budget and its port. Issue [#496](https://github.com/stevdrey/dokene/issues/496) wired the send path to it (see "Send path wiring" below): the budget is the one limiter on a send and replaces the per minute check of [ADR 0028](0028-manual-dispatch-claim-and-last-moment-send-gate.md). Issue [#499](https://github.com/stevdrey/dokene/issues/499) wired recurring follow-up generation to `admitCandidate` (see the amendment below).
 
 ## Context
 
@@ -36,19 +36,25 @@ Several backend instances run at once, so a limit kept in one instance's memory 
 ## Consequences
 
 - The global lock is held until an admitted caller commits, so send claims of all tenants pass one at a time through the end of the claim transaction. That is fine while that transaction is short and makes no provider call. It is the first thing to revisit if send volume grows by orders of magnitude.
-- Until the wiring change lands there are two limiters: the old minute check enforces and this one enforces nothing. `send.tenant-per-minute` reads the existing `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE`, so a deployment that tuned it keeps one knob.
+- `send.tenant-per-minute` reads the existing `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE`, so a deployment that tuned it keeps one knob. During the rolling deploy that brings the wiring, an instance still on the old release counts started attempts and a new one counts admission rows, so for that short time a tenant can start up to its minute limit on each of the two.
 - Settings and the global outbound switch are read at startup. During a rolling restart each instance enforces its own value against the shared count, so the loosest value still running is the real limit until the last instance restarts.
 - Windows use each instance's clock. Clock drift between instances shifts a window edge by that drift.
 - Each admitted send is two inserts and a few indexed counts. A tenant that goes quiet keeps up to one day of rows until its next admission of that kind.
 - A day denial can carry a retry delay of many hours.
-- For the later wiring: a tenant facing answer must show only `429 RATE_LIMITED` with `Retry-After` for every budget reason and for `STATE_UNAVAILABLE`. The exact reason stays in counters and logs, so no tenant learns about other tenants' traffic.
+- A tenant facing answer shows only `429 RATE_LIMITED` with `Retry-After` for every budget reason and for `STATE_UNAVAILABLE`. The exact reason stays in counters and logs, so no tenant learns about other tenants' traffic.
+
+## Send path wiring (issue 496)
+
+- `SendPolicyGate.requireSendBudget` calls `admitSend` as the last budget step of the claim transaction in `OutboundDispatchService`, after every other policy step and right before the provider health gate of [ADR 0038](0038-provider-health-gate.md). It replaces `requireRateBudget`, the `SEND_BUDGET` advisory lock and the count of started attempts.
+- Every denial raises the existing `MessagingRateLimitedException` with the delay of the denial, so the route answers `429 RATE_LIMITED` with `Retry-After`. The claim rolls back: no provider call, no attempt row, and the message keeps its state and version. A health gate refusal or a probe after an admitted budget rolls the budget rows back too.
+- When a send exchange reports the `THROTTLED` signal, the dispatch calls `recordProviderThrottle` for that tenant after the send outcome is committed, next to the provider health signal, outside the claim transaction. An outcome that cannot be recorded starts no pause. The signal covers every Meta throttling answer the adapter knows: HTTP 429 and the error codes 4, 80007, 130429, 131048 and 131056. The last one is a limit for one sender and recipient pair, so one customer's pair limit pauses the whole tenant. That is accepted for now, since the minimum contact interval makes it rare; narrowing it is issue [#497](https://github.com/stevdrey/dokene/issues/497).
+- `dokene.messaging.send-rate-per-tenant-per-minute` is retired. `dokene.admission.send.tenant-per-minute` is the setting, on the same environment variable. A deployment that set the retired key directly, not through the variable, falls back to the default without a warning.
+- **No tenant audit entry for a budget denial.** The bounded denial audit of [ADR 0032](0032-bounded-authorization-denial-audit.md) is not asked: a rate limited send wrote no audit entry before this change and writes none now. The denial is visible in `dokene.admission.decisions` and in the suppressed denial log line. Decided by Aaron on 2026-11-29 with the wiring.
 
 ## Out of scope
 
-- Replacing `SendPolicyGate.requireRateBudget` with `admitSend`, calling `recordProviderThrottle` on a throttled send result, and retiring `dokene.messaging.send-rate-per-tenant-per-minute` (the coordinated wiring change).
 - ~~Calling `admitCandidate` from the scheduler (epic #457, A4).~~ Done by issue 499; see the amendment below.
 - An API or dashboard for the counters or the pause state (epic #457, B3 and B4).
-- A tenant scoped audit entry for budget denials ([ADR 0032](0032-bounded-authorization-denial-audit.md)), to be decided with the wiring.
 
 ## Amendment: candidate admission in recurring generation (issue 499)
 
