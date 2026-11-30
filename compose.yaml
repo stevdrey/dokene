@@ -244,7 +244,7 @@ services:
       # The login callback, the logout return address and HSTS come from this origin, never from Host (spec 0019).
       DOKENE_PUBLIC_ORIGIN: ${DOKENE_PUBLIC_ORIGIN:-http://localhost:8080}
       SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_DOKENE_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8081}/realms/dokene
-      SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-none}
+      SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: ${SERVER_REQUEST_HEADER_FORWARDED_STRATEGY:-none}
       DOKENE_SESSION_COOKIE_SECURE: ${DOKENE_SESSION_COOKIE_SECURE:-false}
       DOKENE_SESSION_TIMEOUT: ${DOKENE_SESSION_TIMEOUT:-30m}
       # Session revocation (ADR 0007, issue 307). Keycloak delivers back-channel logout to oidc-bridge:8080, which is

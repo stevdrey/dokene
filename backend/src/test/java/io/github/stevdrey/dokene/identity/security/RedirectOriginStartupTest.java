@@ -43,11 +43,15 @@ class RedirectOriginStartupTest {
 
     private static final String REPLAY = "dokene.security.oidc.back-channel-logout-uri";
 
+    private static final String STRATEGY = "server.request.header.forwarded.strategy";
+    private static final String STRATEGY_ENV = "SERVER_REQUEST_HEADER_FORWARDED_STRATEGY";
+    private static final String DEPRECATED_STRATEGY = "server.forward-headers-strategy";
+
     /** No replay URI: the runner does not read application.yml, the one place its default is written. */
     private final WebApplicationContextRunner withoutReplayUri = new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(OAuth2ClientAutoConfiguration.class))
             .withUserConfiguration(ServerPropertiesConfiguration.class, RedirectOriginConfiguration.class)
-            .withPropertyValues("server.forward-headers-strategy=none");
+            .withPropertyValues(STRATEGY + "=none");
 
     private final WebApplicationContextRunner withoutRegistration = withoutReplayUri.withPropertyValues(
             REPLAY + "=http://localhost:8080/logout/connect/back-channel/{registrationId}");
@@ -137,8 +141,8 @@ class RedirectOriginStartupTest {
         lazy.run(context -> assertThat(context).hasNotFailed());
         lazy.withPropertyValues("dokene.security.public-origin=http://dokene.example")
                 .run(context -> assertStartupRefused(context, "DOKENE_PUBLIC_ORIGIN", "plain http"));
-        lazy.withPropertyValues("server.forward-headers-strategy=native")
-                .run(context -> assertStartupRefused(context, "SERVER_FORWARD_HEADERS_STRATEGY"));
+        lazy.withPropertyValues(STRATEGY + "=web-server")
+                .run(context -> assertStartupRefused(context, STRATEGY_ENV));
         lazy.withPropertyValues(stubClientRegistration())
                 .run(context -> assertStartupRefused(context, "DOKENE_PUBLIC_ORIGIN", "must be set"));
     }
@@ -471,22 +475,38 @@ class RedirectOriginStartupTest {
     @ParameterizedTest
     @ValueSource(strings = {"none", "framework", "NONE", "Framework"})
     void theNoneAndFrameworkStrategiesStart(String strategy) {
-        withoutRegistration.withPropertyValues("server.forward-headers-strategy=" + strategy)
+        withoutRegistration.withPropertyValues(STRATEGY + "=" + strategy)
                 .run(context -> assertThat(context).hasNotFailed());
-        withRegistration.withPropertyValues("server.forward-headers-strategy=" + strategy,
+        withRegistration.withPropertyValues(STRATEGY + "=" + strategy,
                         "dokene.security.public-origin=" + ORIGIN)
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
-    /** covers: AC-7. Unset or blank would let Boot pick native on a detected cloud platform. */
+    /** covers: AC-7. Unset or blank would let Boot pick web-server on a detected cloud platform. */
     @ParameterizedTest
-    @ValueSource(strings = {"native", "NATIVE", ""})
+    @ValueSource(strings = {"web-server", "WEB_SERVER", ""})
     void anyOtherStrategyStopsStartupWithOrWithoutARegistration(String strategy) {
-        withoutRegistration.withPropertyValues("server.forward-headers-strategy=" + strategy)
-                .run(context -> assertStartupRefused(context, "SERVER_FORWARD_HEADERS_STRATEGY"));
-        withRegistration.withPropertyValues("server.forward-headers-strategy=" + strategy,
+        withoutRegistration.withPropertyValues(STRATEGY + "=" + strategy)
+                .run(context -> assertStartupRefused(context, STRATEGY_ENV));
+        withRegistration.withPropertyValues(STRATEGY + "=" + strategy,
                         "dokene.security.public-origin=" + ORIGIN)
-                .run(context -> assertStartupRefused(context, "SERVER_FORWARD_HEADERS_STRATEGY"));
+                .run(context -> assertStartupRefused(context, STRATEGY_ENV));
+    }
+
+    /**
+     * covers: AC-7. The pre Boot 4.2 name stops startup whatever its value, alone or next to an accepted new one:
+     * alone, Boot would adopt it, native included.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"none", "framework", "native", ""})
+    void theDeprecatedStrategyNameStopsStartup(String strategy) {
+        new WebApplicationContextRunner()
+                .withUserConfiguration(ServerPropertiesConfiguration.class, RedirectOriginConfiguration.class)
+                .withPropertyValues(DEPRECATED_STRATEGY + "=" + strategy,
+                        REPLAY + "=http://localhost:8080/logout/connect/back-channel/{registrationId}")
+                .run(context -> assertStartupRefused(context, "SERVER_FORWARD_HEADERS_STRATEGY", STRATEGY_ENV));
+        withoutRegistration.withPropertyValues(DEPRECATED_STRATEGY + "=" + strategy)
+                .run(context -> assertStartupRefused(context, "SERVER_FORWARD_HEADERS_STRATEGY", "renamed"));
     }
 
     /** covers: AC-7. */
@@ -494,7 +514,7 @@ class RedirectOriginStartupTest {
     void anUnsetStrategyStopsStartup() {
         new WebApplicationContextRunner()
                 .withUserConfiguration(ServerPropertiesConfiguration.class, RedirectOriginConfiguration.class)
-                .run(context -> assertStartupRefused(context, "SERVER_FORWARD_HEADERS_STRATEGY"));
+                .run(context -> assertStartupRefused(context, STRATEGY_ENV));
     }
 
     /** covers: AC-8. */

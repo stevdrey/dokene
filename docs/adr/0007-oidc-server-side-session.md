@@ -61,9 +61,17 @@ logs, or audit events.
   closed with `401 Unauthorized` rather than redirecting to an HTML login page or creating redirect loops.
 - **Cookie Security**: The session cookie is configured with `HttpOnly=true`, `SameSite=Lax`, and `Secure=true`
   (with local plain HTTP development permitted only via an explicit `DOKENE_SESSION_COOKIE_SECURE=false` override).
-- **Reverse Proxy & Forwarded Headers (Opt-In)**: Forwarded header trust defaults to `none` (`server.forward-headers-strategy=${SERVER_FORWARD_HEADERS_STRATEGY:none}`)
+- **Reverse Proxy & Forwarded Headers (Opt-In)**: Forwarded header trust defaults to `none`
+  (`server.request.header.forwarded.strategy=${SERVER_REQUEST_HEADER_FORWARDED_STRATEGY:none}`; Spring Boot 4.2
+  renamed it from `server.forward-headers-strategy`, `SERVER_FORWARD_HEADERS_STRATEGY`, which now stops startup)
   to prevent untrusted clients from spoofing host or protocol headers. In deployments behind a trusted reverse proxy
-  or ingress controller with TLS offloading, operators explicitly configure `SERVER_FORWARD_HEADERS_STRATEGY=framework`.
+  or ingress controller with TLS offloading, operators explicitly configure
+  `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=framework`. Under `framework`, Spring Boot 4.2 reads the `X-Forwarded-*`
+  headers only (`server.request.header.forwarded.naming=x-forwarded`, its default) and ignores `X-Forwarded-Prefix`
+  (`use-prefix=false`). Boot 4.2 also makes redirects relative by default
+  (`server.tomcat.servlet.use-relative-redirects=true`), which Dokene keeps: a same-site `Location` no longer echoes
+  the request's `Host`, and under `framework` the forwarded header filter answers those redirects with `303 See
+  Other` instead of `302 Found`; browsers follow both with a `GET`.
   The edge proxy/load balancer MUST strip and overwrite inbound `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`,
   and `X-Forwarded-Port` headers from untrusted clients before proxying traffic to Dokene.
   Amended by issue #320 (audit finding L8): the repository's own nginx edge (`infra/docker/frontend`) meets that rule
@@ -129,8 +137,9 @@ logs, or audit events.
     address (`0.0.0.0`, `[::]`), which on Linux reaches the local host, so a name that only a hosts file maps to
     loopback is not recognized; the rule is `LoopbackHosts.reachesLoopback`, issue 428), since the default follows the configured port over plain http and a replay
     that reaches no listener would leave sessions alive after a provider logout without an error; and when
-    `server.forward-headers-strategy` is anything but `none` or `framework`. That refuses `native` and also an unset
-    or blank strategy, which Spring Boot turns into `native` on a detected cloud platform. Every refusal happens
+    `server.request.header.forwarded.strategy` is anything but `none` or `framework`, or the deprecated
+    `server.forward-headers-strategy` is set at all. That refuses `web-server` and also an unset or blank strategy,
+    which Spring Boot turns into `web-server` on a detected cloud platform. Every refusal happens
     while the context refreshes, before the server accepts a request, and never repeats the refused origin. The
     replay URI checks are skipped under a negative `server.port`: that instance has no listener, so it receives and
     replays nothing, and the default would otherwise read `http://localhost:-1`. Startup cannot check a
