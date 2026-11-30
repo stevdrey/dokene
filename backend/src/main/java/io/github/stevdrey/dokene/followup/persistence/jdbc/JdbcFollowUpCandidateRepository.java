@@ -9,14 +9,18 @@ import io.github.stevdrey.dokene.followup.domain.FollowUpTimingSource;
 import io.github.stevdrey.dokene.tenant.domain.TenantId;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Repository
 public class JdbcFollowUpCandidateRepository implements FollowUpCandidateRepository {
@@ -83,6 +87,29 @@ public class JdbcFollowUpCandidateRepository implements FollowUpCandidateReposit
                 ORDER BY due_date ASC, customer_id ASC
                 LIMIT ?
                 """, this::map, tenantId.value(), limit);
+    }
+
+    /**
+     * A JDBC savepoint on the transaction's connection, which every JdbcTemplate call of the transaction shares, as in
+     * {@code JdbcAdmissionStore}. The JPA transaction manager does not offer nested transactions, so the savepoint is
+     * taken here rather than through Spring's transaction status.
+     */
+    @Override
+    public boolean underSavepoint(BooleanSupplier work) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("A savepoint needs an active transaction");
+        }
+        Boolean kept = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
+            Savepoint savepoint = connection.setSavepoint();
+            if (work.getAsBoolean()) {
+                connection.releaseSavepoint(savepoint);
+                return true;
+            }
+            connection.rollback(savepoint);
+            connection.releaseSavepoint(savepoint);
+            return false;
+        });
+        return Boolean.TRUE.equals(kept);
     }
 
     static int unsigned(UUID left, UUID right) {

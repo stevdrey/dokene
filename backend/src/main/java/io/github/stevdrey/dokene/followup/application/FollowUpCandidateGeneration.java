@@ -11,9 +11,11 @@ import java.util.Objects;
 /**
  * @param batchFull {@code true} when the scan recorded a full batch, so more due cycles may remain; {@code false} does
  *        not prove that none remain, because a concurrent scan may have recorded some of the cycles this one skipped
+ * @param admissionDenied {@code true} when the candidate budget refused at least one due cycle (issue 499), so that
+ *        cycle stays due for a later scan; {@code recorded} then holds only the admitted ones
  */
 public record FollowUpCandidateGeneration(TenantId tenantId, Instant evaluatedAt, Outcome outcome,
-        List<FollowUpCandidate> recorded, boolean batchFull) {
+        List<FollowUpCandidate> recorded, boolean batchFull, boolean admissionDenied) {
 
     public enum Outcome {
         /** The scan ran; {@code recorded} may be empty when every due cycle already has a candidate. */
@@ -27,6 +29,12 @@ public record FollowUpCandidateGeneration(TenantId tenantId, Instant evaluatedAt
         Objects.requireNonNull(evaluatedAt);
         Objects.requireNonNull(outcome);
         recorded = List.copyOf(recorded);
+    }
+
+    /** A scan the candidate budget did not limit. */
+    public FollowUpCandidateGeneration(TenantId tenantId, Instant evaluatedAt, Outcome outcome,
+            List<FollowUpCandidate> recorded, boolean batchFull) {
+        this(tenantId, evaluatedAt, outcome, recorded, batchFull, false);
     }
 
     static FollowUpCandidateGeneration inactive(TenantId tenantId, Instant evaluatedAt) {

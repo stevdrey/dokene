@@ -80,6 +80,7 @@ class FollowUpCandidateGenerationIntegrationTest {
     @Autowired AuditExecutionContext auditExecution;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired FollowUpCandidateGenerator productionGenerator;
 
     private Tenant tenantA;
     private Tenant tenantB;
@@ -95,6 +96,28 @@ class FollowUpCandidateGenerationIntegrationTest {
                 new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
         contextB = context(seedMembership(memberships, contexts, tenantB.id(),
                 new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
+    }
+
+    /**
+     * Issue 499: the application's generator counts every candidate against the shared admission budget, and candidate
+     * admission is off by default (ADR 0041 decision 8), so with the default settings it records nothing.
+     */
+    @Test
+    void theProductionGeneratorRecordsNothingWhileCandidateAdmissionIsOff() throws Exception {
+        Customer customer = consentedCustomer(contextA, "Budget off customer");
+        LocalDate today = LocalDate.ofInstant(Instant.now(), ZoneOffset.UTC);
+        inContext(contextA, () -> followUps.configureCustomer(customer.id(), 30, today.minusDays(1), 0));
+
+        FollowUpCandidateGeneration scan = productionGenerator.generate(tenantA.id());
+
+        assertThat(scan.outcome()).isEqualTo(FollowUpCandidateGeneration.Outcome.SCANNED);
+        assertThat(scan.recorded()).isEmpty();
+        assertThat(scan.admissionDenied()).isTrue();
+        assertThat(stored(tenantA)).isEmpty();
+        assertThat(countRows("SELECT count(*) FROM dokene.tenant_budget_admissions WHERE tenant_id = ?", tenantA.id()))
+                .isZero();
+        // The same due cycle is recorded once a scan is admitted.
+        assertThat(generate(tenantA, Instant.now()).recorded()).hasSize(1);
     }
 
     @Test
@@ -348,7 +371,8 @@ class FollowUpCandidateGenerationIntegrationTest {
 
     private FollowUpCandidateGenerator generator(Instant instant, int batchSize) {
         return new FollowUpCandidateGenerator(candidates, tenants, contexts,
-                new FollowUpCandidateProperties(batchSize), transactionManager, Clock.fixed(instant, ZoneOffset.UTC));
+                new FollowUpCandidateProperties(batchSize), tenant -> true, transactionManager,
+                Clock.fixed(instant, ZoneOffset.UTC));
     }
 
     private List<FollowUpCandidate> stored(Tenant tenant) {

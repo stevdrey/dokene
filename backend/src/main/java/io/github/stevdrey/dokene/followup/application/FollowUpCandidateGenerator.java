@@ -1,5 +1,5 @@
-// ABOUTME: Recurring follow-up candidate generation (issue 460, ADR 0036): one bounded, idempotent scan of a tenant's
-// ABOUTME: due queue under a trusted tenant scope. Never approves, advances cadence, dispatches or calls a provider.
+// ABOUTME: Recurring follow-up candidate generation (issue 460, ADR 0036): one bounded, idempotent scan of a tenant's due
+// ABOUTME: queue, budgeted per candidate (issue 499). Never approves, advances cadence, dispatches or calls a provider.
 package io.github.stevdrey.dokene.followup.application;
 
 import io.github.stevdrey.dokene.followup.domain.FollowUpCandidate;
@@ -21,11 +21,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * The scan reuses the due queue derivation (ADR 0013), so archived, do-not-contact and unconsented customers, the
  * effective cadence and the tenant's IANA time zone are applied exactly as operators see them. It only inserts candidate
- * rows: the customer policy, its version and every outbound record stay as they were.
+ * rows and their budget admissions: the customer policy, its version and every outbound record stay as they were.
  *
  * <p>The caller (the scheduler wiring, issue 463) chooses the tenant and the cadence of scans; this class takes no
  * tenant from ambient state and must start outside any tenant scope. A scan that records a full batch leaves the rest
  * for the next one, which skips the cycles already recorded, so every due cycle is reached in bounded steps.
+ *
+ * <p>Every recorded candidate is admitted by {@link FollowUpCandidateAdmission} in the same transaction (issue 499,
+ * ADR 0041 amendment). The insert and its admissions run under a savepoint; when the budget admits only the first
+ * {@code n} candidates, the savepoint is rolled back, taking the insert and those admissions with it, and the scan
+ * records again at most {@code n}. So exactly the candidates that commit are counted, a denied cycle stays due for a
+ * later scan, and a scan that records nothing spends nothing.
  */
 @Service
 @EnableConfigurationProperties(FollowUpCandidateProperties.class)
@@ -36,13 +42,15 @@ public class FollowUpCandidateGenerator {
     private final TenantRepository tenants;
     private final TenantContextProvider contexts;
     private final FollowUpCandidateProperties properties;
+    private final FollowUpCandidateAdmission admission;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     public FollowUpCandidateGenerator(FollowUpCandidateRepository candidates, TenantRepository tenants,
             TenantContextProvider contexts, FollowUpCandidateProperties properties,
-            PlatformTransactionManager transactionManager, Clock clock) {
+            FollowUpCandidateAdmission admission, PlatformTransactionManager transactionManager, Clock clock) {
         this.candidates = Objects.requireNonNull(candidates);
+        this.admission = Objects.requireNonNull(admission);
         this.tenants = Objects.requireNonNull(tenants);
         this.contexts = Objects.requireNonNull(contexts);
         this.properties = Objects.requireNonNull(properties);
@@ -60,9 +68,9 @@ public class FollowUpCandidateGenerator {
         int batchSize = properties.batchSize();
         FollowUpCandidateGeneration result = contexts.callWithTenantId(tenantId,
                 () -> transactions.execute(status -> scan(tenantId, evaluatedAt, batchSize)));
-        if (!result.recorded().isEmpty()) {
-            log.info("Follow-up candidates recorded; tenantId={}, recorded={}, batchFull={}", tenantId.value(),
-                    result.recorded().size(), result.batchFull());
+        if (!result.recorded().isEmpty() || result.admissionDenied()) {
+            log.info("Follow-up candidates recorded; tenantId={}, recorded={}, batchFull={}, admissionDenied={}",
+                    tenantId.value(), result.recorded().size(), result.batchFull(), result.admissionDenied());
         }
         return result;
     }
@@ -73,8 +81,52 @@ public class FollowUpCandidateGenerator {
         if (!active) {
             return FollowUpCandidateGeneration.inactive(tenantId, evaluatedAt);
         }
-        List<FollowUpCandidate> recorded = candidates.recordDueCandidates(tenantId, evaluatedAt, batchSize);
-        return new FollowUpCandidateGeneration(tenantId, evaluatedAt, FollowUpCandidateGeneration.Outcome.SCANNED,
-                recorded, recorded.size() >= batchSize);
+        int limit = batchSize;
+        boolean denied = false;
+        while (true) {
+            Round round = new Round(limit);
+            // A false answer undoes the insert and the admissions granted under it, so no candidate is kept without
+            // its admission and no admission is spent on a candidate that is not kept.
+            if (candidates.underSavepoint(() -> round.recordAndAdmit(tenantId, evaluatedAt))) {
+                return new FollowUpCandidateGeneration(tenantId, evaluatedAt,
+                        FollowUpCandidateGeneration.Outcome.SCANNED, round.recorded,
+                        round.recorded.size() >= batchSize, denied);
+            }
+            denied = true;
+            if (round.admitted == 0) {
+                return new FollowUpCandidateGeneration(tenantId, evaluatedAt,
+                        FollowUpCandidateGeneration.Outcome.SCANNED, List.of(), false, true);
+            }
+            // Strictly smaller than the previous limit, so the loop ends within batchSize rounds; usually one more.
+            limit = round.admitted;
+        }
+    }
+
+    /** One insert of at most {@code limit} candidates and their admissions, under one savepoint. */
+    private final class Round {
+        private final int limit;
+        private List<FollowUpCandidate> recorded = List.of();
+        private int admitted;
+
+        private Round(int limit) {
+            this.limit = limit;
+        }
+
+        /** Whether every candidate recorded was admitted. */
+        private boolean recordAndAdmit(TenantId tenantId, Instant evaluatedAt) {
+            recorded = candidates.recordDueCandidates(tenantId, evaluatedAt, limit);
+            admitted = admittedPrefix(tenantId, recorded.size());
+            return admitted == recorded.size();
+        }
+    }
+
+    /** How many of {@code count} candidates, in due order, the budget admits before its first denial. */
+    private int admittedPrefix(TenantId tenantId, int count) {
+        for (int index = 0; index < count; index++) {
+            if (!admission.admit(tenantId)) {
+                return index;
+            }
+        }
+        return count;
     }
 }
