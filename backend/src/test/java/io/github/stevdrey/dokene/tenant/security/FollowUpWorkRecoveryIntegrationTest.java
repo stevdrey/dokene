@@ -838,7 +838,7 @@ class FollowUpWorkRecoveryIntegrationTest {
 
     private void generate(Tenant tenant) {
         new FollowUpCandidateGenerator(candidates, tenants, contexts, new FollowUpCandidateProperties(100),
-                transactionManager, Clock.fixed(now, ZoneOffset.UTC)).generate(tenant.id());
+                admitted -> true, transactionManager, Clock.fixed(now, ZoneOffset.UTC)).generate(tenant.id());
     }
 
     private Customer dueCustomer(String name, LocalDate due) throws Exception {
