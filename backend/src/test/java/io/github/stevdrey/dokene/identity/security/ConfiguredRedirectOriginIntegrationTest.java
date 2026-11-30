@@ -13,8 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.server.autoconfigure.ForwardedHeaderStrategy;
 import org.springframework.boot.web.server.autoconfigure.ServerProperties;
-import org.springframework.boot.web.server.autoconfigure.ServerProperties.ForwardHeadersStrategy;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.ObjectMapper;
@@ -52,14 +52,19 @@ class ConfiguredRedirectOriginIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    ForwardHeadersStrategy strategy() {
-        return ForwardHeadersStrategy.NONE;
+    ForwardedHeaderStrategy strategy() {
+        return ForwardedHeaderStrategy.NONE;
+    }
+
+    /** Tomcat answers a redirect with 302; under "framework" the forwarded header filter's relative redirects use 303. */
+    int redirectStatus() {
+        return 302;
     }
 
     /** Guards the subclass: without this, both classes could silently run under the same strategy. */
     @Test
     void runsUnderTheStrategyItNames() {
-        assertThat(serverProperties.getForwardHeadersStrategy()).isEqualTo(strategy());
+        assertThat(serverProperties.getRequest().getHeader().getForwarded().getStrategy()).isEqualTo(strategy());
     }
 
     /** covers: AC-1. */
@@ -67,7 +72,7 @@ class ConfiguredRedirectOriginIntegrationTest {
     void aForgedHostAndForwardedHeadersDoNotChangeTheLoginCallback() throws Exception {
         DirectBackend.Response response = DirectBackend.send(port, "GET", "/oauth2/authorization/dokene", FORGED);
 
-        assertThat(response.status()).isEqualTo(302);
+        assertThat(response.status()).isEqualTo(redirectStatus());
         String location = response.header("Location").orElseThrow();
         assertThat(location).doesNotContain("attacker");
         assertThat(queryParameter(location, "redirect_uri")).isEqualTo(origin + "/login/oauth2/code/dokene");
@@ -85,7 +90,7 @@ class ConfiguredRedirectOriginIntegrationTest {
 
         DirectBackend.Response response = DirectBackend.send(port, "POST", "/logout?provider=true", headers);
 
-        assertThat(response.status()).isEqualTo(302);
+        assertThat(response.status()).isEqualTo(redirectStatus());
         String location = response.header("Location").orElseThrow();
         assertThat(location).startsWith(issuer + "/logout").doesNotContain("attacker");
         assertThat(queryParameter(location, "post_logout_redirect_uri")).isEqualTo(origin + "/");

@@ -259,7 +259,12 @@ dokene:
 
 server:
   shutdown: graceful
-  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
+  request:
+    header:
+      forwarded:
+        # none or framework; anything else stops startup (spec 0019). The pre Boot 4.2 server.forward-headers-strategy
+        # (SERVER_FORWARD_HEADERS_STRATEGY) is refused too, so a leftover setting cannot go unnoticed.
+        strategy: ${SERVER_REQUEST_HEADER_FORWARDED_STRATEGY:none}
   servlet:
     session:
       timeout: ${DOKENE_SESSION_TIMEOUT:30m}

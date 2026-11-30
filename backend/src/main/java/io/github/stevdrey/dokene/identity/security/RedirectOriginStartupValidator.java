@@ -1,5 +1,5 @@
 // ABOUTME: Refuses startup on the settings that would let a request shape a redirect (spec 0019, issue 318): a
-// ABOUTME: leftover redirect URI, a second registration, an unfixed replay URI, a context path, the native strategy.
+// ABOUTME: leftover redirect URI, a second registration, an unfixed replay URI, a context path, an unsafe strategy.
 package io.github.stevdrey.dokene.identity.security;
 
 import io.github.stevdrey.dokene.http.LoopbackHosts;
@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientProperties;
-import org.springframework.boot.web.server.autoconfigure.ServerProperties.ForwardHeadersStrategy;
+import org.springframework.boot.web.server.autoconfigure.ForwardedHeaderStrategy;
 
 /**
  * The strategy check always runs, and the replay URI checks run whenever the server has a listener (with
@@ -32,12 +32,12 @@ public final class RedirectOriginStartupValidator {
     private final String backChannelLogoutUri;
 
     RedirectOriginStartupValidator(PublicOriginSettings settings, OAuth2ClientProperties clientProperties,
-            ForwardHeadersStrategy forwardHeadersStrategy, String contextPath, boolean tlsListener,
-            Integer configuredServerPort, String backChannelLogoutUri) {
+            ForwardedHeaderStrategy forwardedHeaderStrategy, boolean deprecatedStrategySet, String contextPath,
+            boolean tlsListener, Integer configuredServerPort, String backChannelLogoutUri) {
         int serverPort = configuredServerPort == null ? DEFAULT_SERVER_PORT : configuredServerPort;
         // A negative server.port keeps the web context with no listener; the default would read http://localhost:-1.
         boolean listens = serverPort >= 0;
-        requireSupportedForwardHeadersStrategy(forwardHeadersStrategy);
+        requireSupportedForwardedHeaderStrategy(forwardedHeaderStrategy, deprecatedStrategySet);
         if (listens) {
             requireFixedBackChannelLogoutUri(backChannelLogoutUri);
         }
@@ -71,10 +71,21 @@ public final class RedirectOriginStartupValidator {
         return backChannelLogoutUri;
     }
 
-    static void requireSupportedForwardHeadersStrategy(ForwardHeadersStrategy strategy) {
-        if (strategy != ForwardHeadersStrategy.NONE && strategy != ForwardHeadersStrategy.FRAMEWORK) {
-            throw new IllegalStateException("server.forward-headers-strategy (SERVER_FORWARD_HEADERS_STRATEGY) must be "
-                    + "none or framework; native and an unset or blank value are refused");
+    /**
+     * Refuses the pre Boot 4.2 name outright, whatever its value: Boot adopts it, native included, whenever the new
+     * name is unset, and next to the one application.yml sets it only reports a conflict; this names the rename.
+     */
+    static void requireSupportedForwardedHeaderStrategy(ForwardedHeaderStrategy strategy,
+            boolean deprecatedStrategySet) {
+        if (deprecatedStrategySet) {
+            throw new IllegalStateException("server.forward-headers-strategy (SERVER_FORWARD_HEADERS_STRATEGY) was "
+                    + "renamed in Spring Boot 4.2; remove it and set server.request.header.forwarded.strategy "
+                    + "(SERVER_REQUEST_HEADER_FORWARDED_STRATEGY) to none or framework instead");
+        }
+        if (strategy != ForwardedHeaderStrategy.NONE && strategy != ForwardedHeaderStrategy.FRAMEWORK) {
+            throw new IllegalStateException("server.request.header.forwarded.strategy "
+                    + "(SERVER_REQUEST_HEADER_FORWARDED_STRATEGY) must be none or framework; web-server and an unset "
+                    + "or blank value are refused");
         }
     }
 
