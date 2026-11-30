@@ -3,12 +3,14 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.FollowUpProviderHealthIntegrationTest.storeHealth;
 import static io.github.stevdrey.dokene.tenant.security.FollowUpProviderHealthIntegrationTest.storedHealth;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.executeUpdate;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.migrationConnection;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.queryInt;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.runtimeConnection;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.runtimeConnectionWithoutContext;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,6 +28,7 @@ import io.github.stevdrey.dokene.customer.domain.ConsentStatus;
 import io.github.stevdrey.dokene.customer.domain.ContactChannel;
 import io.github.stevdrey.dokene.customer.domain.ContactIntentSource;
 import io.github.stevdrey.dokene.customer.domain.Customer;
+import io.github.stevdrey.dokene.followup.application.FollowUpCandidateAdmission;
 import io.github.stevdrey.dokene.followup.application.FollowUpCandidateGenerator;
 import io.github.stevdrey.dokene.followup.application.FollowUpCandidateProperties;
 import io.github.stevdrey.dokene.followup.application.FollowUpCandidateRepository;
@@ -80,6 +83,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -108,21 +112,27 @@ import org.springframework.transaction.PlatformTransactionManager;
  * Issue 465 (Phase 4 A5): a synthetic concurrency and fault harness for the composed Phase 4 scheduler against
  * PostgreSQL with forced RLS and the runtime role. Each coordinator is the real A1 to A4 composition (candidate
  * generator, work ledger, work processor, scheduling coordinator) with its own worker id and clock, standing for one
- * backend instance; the real B1 adapter supplies provider health where a test says so. Fixture ports stand in only
- * where the issue allows it: work handlers that stall, fail or begin an effect, and a budget admission fixture in place
- * of the B2 adapter, which does not exist yet. A fixture never certifies the real B2 integration.
+ * backend instance; the real B1 adapter supplies provider health where a test says so, and every generator counts
+ * its candidates through the real B2 adapter ({@code FollowUpCandidateBudgetAdapter} over {@code AdmissionBudget},
+ * issue 499), with each tenant allowed {@value #DAILY_CANDIDATES} candidates a day. Fixture ports stand in only where
+ * the issue allows it: work handlers that stall, fail or begin an effect, and a claim pacing fixture where a test
+ * needs a tick to claim fewer items than its batch. Production has no {@code FollowUpWorkAdmission} bean (ADR 0040
+ * decision 9): the shared budget is spent at generation, so that fixture paces claims and stands in for nothing.
  *
  * <p>After every test, the provider ports (message send, reachability probe, template gateway and AI) must not have
  * been called at all, and no provider health signal may have been recorded: candidate generation and Phase 4
  * processing never reach a provider.
  */
-@SpringBootTest(properties = "dokene.ai.provider=fake")
+@SpringBootTest(properties = {"dokene.ai.provider=fake", "dokene.admission.candidates.enabled=true",
+        "dokene.admission.candidates.tenant-per-day="
+                + FollowUpDistributedSchedulerSafetyIntegrationTest.DAILY_CANDIDATES})
 class FollowUpDistributedSchedulerSafetyIntegrationTest {
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
     private static final FollowUpWorkHandler RECORD_ONLY = new RecordOnlyFollowUpWorkHandler();
-    /** Unique per run: tenants are fresh per test, so a JVM-wide counter never repeats a number within a tenant. */
-    private static final AtomicInteger PHONE_SUFFIX = new AtomicInteger();
+    static final int DAILY_CANDIDATES = 8;
+    private static final String CANDIDATE_ADMISSIONS =
+            "SELECT count(*) FROM dokene.tenant_budget_admissions WHERE tenant_id = ? AND kind = 'CANDIDATE'";
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) throws Exception {
@@ -137,6 +147,8 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
     @MockitoSpyBean AiProvider aiProvider;
 
     @Autowired ObjectProvider<FollowUpProviderHealth> productionHealth;
+    @Autowired FollowUpCandidateAdmission candidateAdmission;
+    @Autowired ObjectProvider<FollowUpWorkAdmission> productionWorkAdmission;
     @Autowired FollowUpSchedulingTenants schedulingTenants;
     @Autowired FollowUpWorkLedgerRepository workRepository;
     @Autowired FollowUpWorkRecoveryService recovery;
@@ -197,7 +209,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
             sleep(Duration.ofMillis(15));
             return new FollowUpWorkAttemptResult.Completed();
         };
-        BudgetFixture budget = new BudgetFixture(3);
+        ClaimPacingFixture budget = new ClaimPacingFixture(3);
         Clock clock = Clock.fixed(now, ZoneOffset.UTC);
         FollowUpSchedulingCoordinator instanceA = coordinator("instance-a", clock, productionHealth, slow, budget);
         FollowUpSchedulingCoordinator instanceB = coordinator("instance-b", clock, productionHealth, slow, budget);
@@ -228,7 +240,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
                 .toList());
         assertThat(customerIds(tenantB)).containsExactlyInAnyOrderElementsOf(dueB.stream().map(c -> c.id().value())
                 .toList());
-        // A tick visits two tenants. Each visit claims at most the 3 items the B2 stand-in granted, and some tick
+        // A tick visits two tenants. Each visit claims at most the 3 items the pacing fixture granted, and some tick
         // claimed more than 2, which only the real adapter's HEALTHY read allows: UNKNOWN, DEGRADED or a missing
         // monitor would cap every visit at one work claim (ADR 0039 decision 4).
         assertThat(summaries).extracting(TickSummary::itemsClaimed).allSatisfy(claimed ->
@@ -236,7 +248,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         assertThat(summaries).extracting(TickSummary::itemsClaimed).anySatisfy(claimed ->
                 assertThat(claimed).isGreaterThan(2));
         assertThat(summaries.stream().mapToInt(TickSummary::itemsClaimed).sum()).isEqualTo(12);
-        // The B2 stand-in was asked for this harness's tenants only, always for the configured batch, and the real
+        // The pacing fixture was asked for this harness's tenants only, always for the configured batch, and the real
         // adapter read the shared health row without writing it.
         assertThat(budget.tenantsAsked()).containsOnly(tenantA.id(), tenantB.id());
         assertThat(budget.requested()).containsOnly(5);
@@ -244,6 +256,62 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         // A record, not an action: no audit event is written by scheduling.
         assertThat(auditRows(tenantA)).isEqualTo(auditA);
         assertThat(auditRows(tenantB)).isEqualTo(auditB);
+    }
+
+    /**
+     * Two instances generate for the same tenants against the real B2 candidate budget: together they never record more
+     * than a tenant's daily budget, a noisy tenant leaves its neighbour's budget untouched, and a cycle the budget
+     * refused gets no candidate, no work item and no attempt, and is recorded once the day has room again.
+     */
+    @Test
+    void twoInstancesShareTheRealCandidateBudgetAndARefusedCycleStaysDueWithoutAnAttempt() throws Exception {
+        List<Customer> noisy = dueCustomers(ownerA, DAILY_CANDIDATES + 3, today);
+        dueCustomers(ownerB, 2, today);
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        // No claim admission, exactly as production: the shared budget is spent at generation only.
+        FollowUpSchedulingCoordinator instanceA = coordinator("instance-a", clock, null, RECORD_ONLY, null);
+        FollowUpSchedulingCoordinator instanceB = coordinator("instance-b", clock, null, RECORD_ONLY, null);
+        CountDownLatch start = new CountDownLatch(1);
+        List<TickSummary> summaries = new ArrayList<>();
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Future<List<TickSummary>> a = executor.submit(() -> tickRepeatedly(start, instanceA, 4));
+            Future<List<TickSummary>> b = executor.submit(() -> tickRepeatedly(start, instanceB, 4));
+            start.countDown();
+            summaries.addAll(a.get(90, TimeUnit.SECONDS));
+            summaries.addAll(b.get(90, TimeUnit.SECONDS));
+        }
+
+        assertThat(productionWorkAdmission.getIfAvailable()).isNull();
+        assertThat(summaries).allSatisfy(summary -> assertThat(summary.failures()).isZero());
+        assertThat(summaries.stream().mapToInt(TickSummary::candidatesRecorded).sum())
+                .isEqualTo(DAILY_CANDIDATES + 2);
+        assertThat(candidates(tenantA)).hasSize(DAILY_CANDIDATES);
+        assertThat(candidateAdmissions(tenantA)).isEqualTo(DAILY_CANDIDATES);
+        assertThat(candidates(tenantB)).hasSize(2);
+        assertThat(candidateAdmissions(tenantB)).isEqualTo(2);
+        for (Tenant tenant : List.of(tenantA, tenantB)) {
+            assertThat(items(tenant)).allSatisfy(item -> {
+                assertThat(item.state()).isEqualTo(FollowUpWorkState.COMPLETED);
+                assertThat(item.attempts()).isEqualTo(1);
+            });
+        }
+        Set<UUID> refused = new HashSet<>(noisy.stream().map(customer -> customer.id().value()).toList());
+        customerIds(tenantA).forEach(refused::remove);
+        assertThat(refused).hasSize(3);
+
+        // The rolling day passes for tenant A: the refused cycles are still due and are recorded exactly once.
+        forgetCandidateAdmissions(tenantA);
+        TickSummary later = instanceB.tick();
+
+        assertThat(later.candidatesRecorded()).isEqualTo(3);
+        assertThat(later.failures()).isZero();
+        assertThat(customerIds(tenantA)).hasSize(DAILY_CANDIDATES + 3).containsAll(refused);
+        assertThat(items(tenantA)).allSatisfy(item -> {
+            assertThat(item.state()).isEqualTo(FollowUpWorkState.COMPLETED);
+            assertThat(item.attempts()).isEqualTo(1);
+        });
+        assertThat(candidates(tenantB)).hasSize(2);
     }
 
     /**
@@ -443,7 +511,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
     void ticksRunOnlyFromTrustedScopeAndSkipATenantSuspendedAfterThePageWasRead() throws Exception {
         dueCustomers(ownerA, 1, today);
         dueCustomers(ownerB, 1, today);
-        BudgetFixture budget = new BudgetFixture(5);
+        ClaimPacingFixture budget = new ClaimPacingFixture(5);
         FollowUpSchedulingCoordinator coordinator = coordinator("scoped", Clock.fixed(now, ZoneOffset.UTC), null,
                 RECORD_ONLY, budget);
 
@@ -583,8 +651,8 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
 
     /**
      * One backend instance: the real A1 to A4 composition with its own worker id and clock. Without {@code health} the
-     * processor gets a HEALTHY fixture; without {@code budget} the coordinator admits the configured batch, as it does
-     * until the B2 adapter exists (ADR 0040 decision 9).
+     * processor gets a HEALTHY fixture; without {@code budget} the coordinator admits the configured batch, as production
+     * does (ADR 0040 decision 9). The generator always counts candidates through the real B2 adapter.
      */
     private FollowUpSchedulingCoordinator coordinator(FollowUpSchedulerProperties properties, Clock clock,
             ObjectProvider<FollowUpProviderHealth> health, FollowUpWorkHandler handler, FollowUpWorkAdmission budget,
@@ -597,7 +665,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
                 health != null ? health : beans(FollowUpProviderHealth.class,
                         (FollowUpProviderHealth) tenant -> FollowUpProviderHealth.Availability.HEALTHY), clock);
         FollowUpCandidateGenerator generator = new FollowUpCandidateGenerator(candidates, tenants, contexts,
-                new FollowUpCandidateProperties(100), transactionManager, clock);
+                new FollowUpCandidateProperties(100), candidateAdmission, transactionManager, clock);
         return new FollowUpSchedulingCoordinator(page, generator, ledger, processor, handler,
                 beans(FollowUpWorkAdmission.class, budget), contexts, properties, work, clock);
     }
@@ -647,7 +715,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
 
     private Customer consentedCustomer(TenantContext context, String name) throws Exception {
         Customer customer = inContext(context, () -> customers.create(name, null, List.of(new PhoneInput(
-                "8888" + String.format("%04d", PHONE_SUFFIX.getAndIncrement() % 10000), "CR", true))));
+                uniqueTestPhone(), "CR", true))));
         var policy = inContext(context, () -> contacts.get(customer.id()));
         UUID contactId = customer.phones().getFirst().id();
         inContext(context, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
@@ -684,6 +752,21 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         }
     }
 
+    private static int candidateAdmissions(Tenant tenant) throws SQLException {
+        try (Connection migration = migrationConnection()) {
+            return queryInt(migration, CANDIDATE_ADMISSIONS, tenant.id().value());
+        }
+    }
+
+    /** Stands in for the rolling day passing: the tenant's earlier candidate admissions no longer count. */
+    private static void forgetCandidateAdmissions(Tenant tenant) throws SQLException {
+        try (Connection migration = migrationConnection()) {
+            executeUpdate(migration,
+                    "DELETE FROM dokene.tenant_budget_admissions WHERE tenant_id = ? AND kind = 'CANDIDATE'",
+                    tenant.id().value());
+        }
+    }
+
     private static int auditRows(Tenant tenant) throws SQLException {
         try (Connection migration = migrationConnection()) {
             return queryInt(migration, "SELECT count(*) FROM dokene.audit_events WHERE tenant_id = ?",
@@ -700,13 +783,16 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         }
     }
 
-    /** B2 stand-in: grants at most {@code grant} items per visit and records what it was asked. */
-    private static final class BudgetFixture implements FollowUpWorkAdmission {
+    /**
+     * Claim pacing, not B2: grants at most {@code grant} items per visit and records what it was asked, so a test can
+     * spread a tenant's work over several ticks. Production has no such bean (ADR 0040 decision 9).
+     */
+    private static final class ClaimPacingFixture implements FollowUpWorkAdmission {
         private final int grant;
         private final List<TenantId> asked = Collections.synchronizedList(new ArrayList<>());
         private final List<Integer> requested = Collections.synchronizedList(new ArrayList<>());
 
-        private BudgetFixture(int grant) {
+        private ClaimPacingFixture(int grant) {
             this.grant = grant;
         }
 

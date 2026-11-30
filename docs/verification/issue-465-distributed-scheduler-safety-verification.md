@@ -1,10 +1,10 @@
 # Phase 4 A5: distributed scheduler safety and Phase 1–3 regression (issue 465)
 
-Verification of the composed Phase 4 scheduling lane: candidate generation (A1, [ADR 0036](../adr/0036-deterministic-recurring-follow-up-candidates.md)), the work ledger (A2, [ADR 0037](../adr/0037-durable-multi-instance-follow-up-work-claiming.md)), retries and recovery (A3, [ADR 0039](../adr/0039-bounded-follow-up-retries-and-explicit-recovery.md)) and the scheduler (A4, [ADR 0040](../adr/0040-recurring-follow-up-scheduler.md)), with the provider health adapter (B1, [ADR 0038](../adr/0038-provider-health-gate.md), [#481](https://github.com/stevdrey/dokene/issues/481)). Part of epic [#457](https://github.com/stevdrey/dokene/issues/457). The integrated Phase 4 certification stays with [#466](https://github.com/stevdrey/dokene/issues/466).
+Verification of the composed Phase 4 scheduling lane: candidate generation (A1, [ADR 0036](../adr/0036-deterministic-recurring-follow-up-candidates.md)), the work ledger (A2, [ADR 0037](../adr/0037-durable-multi-instance-follow-up-work-claiming.md)), retries and recovery (A3, [ADR 0039](../adr/0039-bounded-follow-up-retries-and-explicit-recovery.md)) and the scheduler (A4, [ADR 0040](../adr/0040-recurring-follow-up-scheduler.md)), with the provider health adapter (B1, [ADR 0038](../adr/0038-provider-health-gate.md), [#481](https://github.com/stevdrey/dokene/issues/481)) and the shared admission budget (B2, [ADR 0041](../adr/0041-shared-admission-budget.md), [#459](https://github.com/stevdrey/dokene/issues/459), wired into candidate generation by [#499](https://github.com/stevdrey/dokene/issues/499)). Part of epic [#457](https://github.com/stevdrey/dokene/issues/457). The integrated Phase 4 certification stays with [#466](https://github.com/stevdrey/dokene/issues/466).
 
-**Tested product code:** `main` @ `fd118c89` (merge of PR #479, A4). This change adds one test class and this report. It changes no production code, configuration, migration or dependency, so the product tree under test is the tree of `fd118c89`.
+**Tested product code:** `main` @ `9689b8c7` (merge of PR #500, the B2 candidate budget adapter). This change adds one test class and this report. It changes no production code, configuration, migration or dependency, so the product tree under test is the tree of `9689b8c7`. A first run on `fd118c89` (before B2 existed) is superseded by this one.
 
-**Run:** 2026-11-28, on a developer workstation. OpenJDK 27.0.1.1 (the build's toolchain), Gradle Wrapper, Docker 29.10.1 with Testcontainers (the PostgreSQL image pinned in `compose.yaml`), Node for the frontend. Everything ran offline: AI provider `fake`, no Meta credentials, no network provider call. All data is synthetic: generated tenants, customers and phone numbers that never leave the test database.
+**Run:** 2026-11-30, on a developer workstation. OpenJDK 27.0.1.1 (the build's toolchain), Gradle Wrapper, Docker 29.10.1 with Testcontainers (the PostgreSQL image pinned in `compose.yaml`), Node for the frontend. Everything ran offline: AI provider `fake`, no Meta credentials, no network provider call. All data is synthetic: generated tenants, customers and phone numbers that never leave the test database.
 
 This report proves the scenarios it lists. It does not claim that no other defect exists.
 
@@ -12,24 +12,24 @@ This report proves the scenarios it lists. It does not claim that no other defec
 
 | Area | Result |
 | --- | --- |
-| Synthetic distributed harness (this issue) | **PASS**: 8 of 8 scenarios, in 3 consecutive runs |
+| Synthetic distributed harness (this issue) | **PASS**: 9 of 9 scenarios, in 3 consecutive runs |
 | Real A1–A4 suites | **PASS** |
 | Real B1 suites (provider health, adapter) | **PASS** |
-| Real B2 admission adapter | **BLOCKED**: not implemented yet ([#459](https://github.com/stevdrey/dokene/issues/459) open). Covered only by a fixture, which certifies nothing about B2 |
+| Real B2 admission budget and adapter | **PASS**: every harness generator counts candidates through `FollowUpCandidateBudgetAdapter` over `DefaultAdmissionBudget`, and the B2 suites pass |
 | Phase 1–3 backend regression (`./gradlew check`) | **PASS**: see [Phase 1–3 regression](#phase-13-regression) |
 | Frontend regression (`npm test`, `npm run build`) | **PASS** |
 
-**Overall A5 verdict: BLOCKED on B2.** The issue requires the real B2 adapter to run before acceptance, and it does not exist yet. Everything that exists today passed. When B2 merges, the remaining step is: re-run the harness and the suites listed below on the new `main`, with the B2 adapter wired in place of `BudgetFixture`, and record the SHA here.
+**Overall A5 verdict: PASS.** The real A1–A4, B1 and B2 code ran on `9689b8c7`, together in the harness and in their own suites, with the Phase 1–3 regression.
 
 ## Synthetic harness
 
 `backend/src/test/java/io/github/stevdrey/dokene/tenant/security/FollowUpDistributedSchedulerSafetyIntegrationTest.java`
 
-Each coordinator in the harness is the real A1–A4 composition (`FollowUpCandidateGenerator`, `FollowUpWorkLedger`, `FollowUpWorkProcessor`, `FollowUpSchedulingCoordinator`) against PostgreSQL with forced RLS and the runtime role. Each has its own worker id and injected clock, and stands for one backend instance. Two coordinators sharing the database stand for two instances.
+Each coordinator in the harness is the real A1–A4 composition (`FollowUpCandidateGenerator`, `FollowUpWorkLedger`, `FollowUpWorkProcessor`, `FollowUpSchedulingCoordinator`) against PostgreSQL with forced RLS and the runtime role. Every generator counts its candidates through the application's real B2 adapter (`FollowUpCandidateBudgetAdapter` over `DefaultAdmissionBudget`), with `dokene.admission.candidates.enabled=true` and a tenant budget of 8 candidates a day. Each has its own worker id and injected clock, and stands for one backend instance. Two coordinators sharing the database stand for two instances.
 
 Fixture ports are used only where the issue allows them:
 - work handlers that stall, fail or begin an effect;
-- `BudgetFixture`, a B2 stand-in that grants a bounded number of items and records what it was asked;
+- `ClaimPacingFixture`, which grants a bounded number of claims per visit so a test can spread work over several ticks. It is not a B2 stand-in: production has no `FollowUpWorkAdmission` bean, because the shared budget is spent at generation ([ADR 0040](../adr/0040-recurring-follow-up-scheduler.md) decision 9, ADR 0041 amendment). Scenarios that do not need pacing use no claim admission at all, as production does;
 - a `HEALTHY` provider health fixture, except where the real B1 adapter (`FollowUpProviderHealthAdapter`) is wired.
 
 The harness never touches other tests' tenants: the tenant page comes from the real V51 finder, filtered to the test's own tenants.
@@ -43,7 +43,8 @@ The first run of the harness showed that this check does catch calls: it failed 
 
 | Issue requirement | Scenario (test method) | Result |
 | --- | --- | --- |
-| Two instances | `twoInstancesWithHandlersInFlightHandleEachCycleExactlyOnce`: two coordinators tick six times each, at once, over two tenants with six due customers each. Handlers renew their lease and take 15 ms, so claims overlap. The real B1 adapter reads a stored `HEALTHY` state, and the B2 fixture grants 3 items per visit. Each of the 12 cycles was handled exactly once and completed on attempt 1. No tick claimed more than the fixture granted (3 per tenant, 2 tenants per tick), and some tick claimed more than 2. Only the adapter's `HEALTHY` read allows that: `UNKNOWN`, `DEGRADED` or a missing monitor caps every visit at one work claim. The fixture was asked only for the test tenants, always for the configured batch. The shared health row was not written, and no audit event was written by scheduling. | PASS |
+| Two instances | `twoInstancesWithHandlersInFlightHandleEachCycleExactlyOnce`: two coordinators tick six times each, at once, over two tenants with six due customers each. Handlers renew their lease and take 15 ms, so claims overlap. The real B1 adapter reads a stored `HEALTHY` state, and the pacing fixture grants 3 claims per visit. Each of the 12 cycles was handled exactly once and completed on attempt 1. No tick claimed more than the fixture granted (3 per tenant, 2 tenants per tick), and some tick claimed more than 2. Only the adapter's `HEALTHY` read allows that: `UNKNOWN`, `DEGRADED` or a missing monitor caps every visit at one work claim. The fixture was asked only for the test tenants, always for the configured batch. The shared health row was not written, and no audit event was written by scheduling. | PASS |
+| B2 budget across instances | `twoInstancesShareTheRealCandidateBudgetAndARefusedCycleStaysDueWithoutAnAttempt`: tenant A has 11 due customers and a daily budget of 8; tenant B has 2. Two instances with no claim admission (the production composition) tick four times each, at once. Together they record exactly 8 candidates for A and 2 for B, with 8 and 2 candidate admissions stored, so the noisy tenant leaves its neighbour's budget untouched. Every recorded cycle completes on attempt 1, no tick reports a failure, and the 3 refused cycles have no candidate, no work item and no attempt. After A's admissions age out of the day, one tick records exactly those 3 cycles, once. | PASS |
 | Crash and lease expiry; fencing | `aStalledHolderWhoseLeaseExpiredCannotCommitOverTheInstanceThatTookOver`: instance A's handler stalls (a frozen pod). Instance B, past A's lease, takes the item over and completes it as attempt 2. When A wakes up and reports `Completed`, its outcome is fenced off: A's tick completes nothing, and the item stays as B completed it. | PASS |
 | Crash after an effect began (no blind replay) | `aHolderLostAfterBeginningAnEffectSendsItsItemToRecoveryNeverToAnotherInstance`: A calls `beginEffect` and then stalls past its lease. B never runs its handler: its claim exhausts the item as `OUTCOME_UNKNOWN`. A's late `Completed` records nothing. Recovery lists it as an unknown outcome and refuses `REQUEUE`. The customer's newer cycle is recorded but not enqueued until a member's `RESOLVE`, after which it is processed once. | PASS |
 | Retry exhaustion | `transientFailuresAcrossInstancesBackOffAndExhaustAtTheAttemptLimit`: transient failures alternate between two instances. Before the backoff ends the other instance claims nothing. The third attempt exhausts the item with `PROCESSING_ERROR`, and nothing claims it an hour later. Recovery lists it as a safe failure; a member's `REQUEUE` makes it claimable and the next tick completes it. The handler ran exactly 3 times before the requeue. | PASS |
@@ -53,7 +54,7 @@ The first run of the harness showed that this check does catch calls: it failed 
 | Consent and do-not-contact | `contactPolicyChangesAfterGenerationNeverLeadToAMessageAndStopNewCycles`: consent is revoked for one customer and do-not-contact is set for another after their candidates were recorded. Processing still only records the cycles. The last-moment contact gate (`ContactPolicyService.evaluate`) refuses both customers, and no message exists. On their next cycle, only the customer who can still be contacted gets a candidate. | PASS |
 | No provider calls on candidate generation | All scenarios, through the spies above. | PASS |
 
-Stability: after the review changes below, the class ran 3 times in a row with `--rerun`, each time 8 tests, 0 failures, 0 errors, 0 skipped (16.2 s, 17.8 s and 18.7 s).
+Stability: on `9689b8c7` the class ran 3 times in a row with `--rerun`, each time 9 tests, 0 failures, 0 errors, 0 skipped (25.8 s, 28.8 s and 28.4 s).
 
 Independent review (round 1) found no blocker. Two of its optional findings were fixed before publication:
 - the two-instance scenario did not depend on the B1 `HEALTHY` read, because a single-claim fallback also drained the work. It now asserts the per-tick claim bounds above;
@@ -64,11 +65,11 @@ Independent review (round 1) found no blocker. Two of its optional findings were
 - Instances are coordinators in one JVM. Separate operating-system processes sharing one database are covered by the A2 suite `FollowUpWorkLedgerMultiProcessIntegrationTest`, which ran in the regression below. It works at the ledger level, not at the coordinator level.
 - A crash is simulated by a holder that stalls past its lease, which is what a takeover sees after a real crash. A `kill -9` of a JVM in the middle of a coordinator tick is not exercised here. The A2 multi-process suite destroys a claiming process.
 - Clocks are injected and kept consistent. Clock skew between instances, beyond what lease expiry tests imply, is not exercised. ADR 0037 decision 7 requires clocks to stay close.
-- B2 is a fixture. Atomic distributed budget enforcement, noisy tenants and fail-closed behaviour of the real adapter are B2's own acceptance ([#459](https://github.com/stevdrey/dokene/issues/459)), to be re-run here when it lands.
+- The harness exercises the B2 candidate budget's limit across instances and tenants. The budget's fail-closed answers (`SWITCH_OFF`, `STATE_UNAVAILABLE` on a lock timeout), its lock contention and its savepoint behaviour are proven by the B2 suites below, not re-proven here. The send side of the budget is not wired yet ([#496](https://github.com/stevdrey/dokene/issues/496)); Phase 3 sends still use the per-minute check of ADR 0028.
 - The record-only Phase 4 handler never calls `beginEffect`. The effect path is exercised only through a fixture handler.
 - With the record-only handler, "no message" holds by construction. The consent scenario checks the last-moment contact gate by calling `ContactPolicyService.evaluate`, not through a send. The send-time gate itself is covered by the Phase 3 suites.
 
-## Real A1–A4 and B1 suites
+## Real A1–A4, B1 and B2 suites
 
 All ran inside the `./gradlew check` below, on the same tree.
 
@@ -79,7 +80,7 @@ All ran inside the `./gradlew check` below, on the same tree.
 | A3 retry and recovery | `FollowUpWorkRecoveryIntegrationTest`, `FollowUpWorkProcessorTest`, `FollowUpRetryPolicyTest` |
 | A4 scheduler | `FollowUpSchedulerIntegrationTest`, `FollowUpSchedulingCoordinatorTest`, `FollowUpSchedulerPropertiesTest` |
 | B1 provider health | `FollowUpProviderHealthIntegrationTest`, `FollowUpProviderHealthAdapterTest`, `DefaultProviderHealthGateTest`, `ProviderHealthPolicyTest`, `ProviderHealthPropertiesTest`, `ProviderHealthTelemetryTest` |
-| B2 admission | none: no adapter exists. **BLOCKED** |
+| B2 admission | `FollowUpCandidateBudgetIntegrationTest` (real budget under the generator and a production-composition tick), `AdmissionBudgetIntegrationTest`, `AdmissionBudgetContentionIntegrationTest`, `DefaultAdmissionBudgetTest`, `JdbcAdmissionStoreTest`, `AdmissionPolicyTest`, `AdmissionPropertiesTest`, `AdmissionTelemetryTest`, `OutboundSendSwitchTest` |
 
 Open B1 follow-ups that this report does not cover: [#477](https://github.com/stevdrey/dokene/issues/477) (probe lease token precision) and [#478](https://github.com/stevdrey/dokene/issues/478) (non-200 2xx probe responses).
 
@@ -87,7 +88,7 @@ Open B1 follow-ups that this report does not cover: [#477](https://github.com/st
 
 | Check | Kind | Result |
 | --- | --- | --- |
-| `cd backend && ./gradlew check` | automated | PASS: 265 suites, 3698 tests, 0 failures, 0 errors, 0 skipped (4 min 45 s) |
+| `cd backend && ./gradlew check` | automated | PASS: 275 suites, 3834 tests, 0 failures, 0 errors, 0 skipped (5 min 50 s) |
 | `cd frontend && npm test` | automated | PASS: 51 files, 1151 tests |
 | `cd frontend && npm run build` | automated | PASS |
 
@@ -97,7 +98,7 @@ Not run here (no change to their scope): the live Meta legs, live OpenAI and the
 
 ## Residual risks
 
-- **B2 is missing.** Until its adapter exists, the coordinator admits the configured batch (ADR 0040 decision 9). The scheduler must stay disabled (ADR 0040, Enabling).
+- **The scheduler stays disabled** until the integrated certification ([#466](https://github.com/stevdrey/dokene/issues/466)) passes and an operator approves it (ADR 0040, Enabling). Generation also records nothing until `dokene.admission.candidates.enabled` is turned on.
 - **Enabling processing cannot be undone for the ledger**, because the record-only handler settles every cycle it claims (ADR 0040, Enabling). This is unchanged and is an operator decision, not a defect.
 - **The limits of the harness** listed above.
 
