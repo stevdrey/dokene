@@ -43,6 +43,7 @@ import java.util.concurrent.Callable;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
@@ -79,8 +80,7 @@ class NoAiProviderConfiguredIntegrationTest {
         customer = inContext(tenantContext, () -> customers.create(
                 "Jane Doe",
                 null,
-                List.of(new PhoneInput("8888" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
     }
 
     @Test

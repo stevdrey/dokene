@@ -5,6 +5,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -78,8 +79,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(properties = "dokene.ai.provider=fake")
 class FollowUpWorkRecoveryIntegrationTest {
-    /** Phone numbers are unique per tenant; a counter keeps them distinct where a random suffix could collide. */
-    private static final AtomicInteger PHONE_SUFFIXES = new AtomicInteger();
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final Duration INITIAL_BACKOFF = Duration.ofMinutes(1);
     private static final FollowUpWorkerId INSTANCE_A = new FollowUpWorkerId("instance-a");
@@ -844,7 +843,7 @@ class FollowUpWorkRecoveryIntegrationTest {
 
     private Customer dueCustomer(String name, LocalDate due) throws Exception {
         Customer customer = inContext(ownerA, () -> customers.create(name, null, List.of(new PhoneInput(
-                "8888" + String.format("%04d", PHONE_SUFFIXES.getAndIncrement() % 10000), "CR", true))));
+                uniqueTestPhone(), "CR", true))));
         var policy = inContext(ownerA, () -> contacts.get(customer.id()));
         UUID contactId = customer.phones().getFirst().id();
         inContext(ownerA, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,

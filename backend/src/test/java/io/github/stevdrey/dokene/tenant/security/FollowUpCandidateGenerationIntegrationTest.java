@@ -3,6 +3,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -47,7 +48,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,8 +61,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Issue 460 (ADR 0036): candidate generation against PostgreSQL with forced RLS and the runtime role. */
 @SpringBootTest(properties = "dokene.ai.provider=fake")
 class FollowUpCandidateGenerationIntegrationTest {
-    /** Phone numbers are unique per tenant; a counter keeps them distinct where a random suffix could collide. */
-    private static final AtomicInteger PHONE_SUFFIXES = new AtomicInteger();
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 
     @DynamicPropertySource
@@ -365,7 +363,7 @@ class FollowUpCandidateGenerationIntegrationTest {
 
     private Customer customer(TenantContext context, String name) throws Exception {
         return inContext(context, () -> customers.create(name, null, List.of(new PhoneInput(
-                "8888" + String.format("%04d", PHONE_SUFFIXES.getAndIncrement() % 10000), "CR", true))));
+                uniqueTestPhone(), "CR", true))));
     }
 
     private Customer consentedCustomer(TenantContext context, String name) throws Exception {

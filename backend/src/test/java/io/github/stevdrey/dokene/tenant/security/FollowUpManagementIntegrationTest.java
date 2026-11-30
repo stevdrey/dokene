@@ -3,6 +3,7 @@ package io.github.stevdrey.dokene.tenant.security;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.context;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -109,8 +110,7 @@ class FollowUpManagementIntegrationTest {
         contextB = context(seedMembership(memberships, contexts, tenantB.id(),
                 new IdentityId(UUID.randomUUID()), TenantRole.OWNER, now));
         customer = inContext(contextA, () -> customers.create("Follow-up customer", null,
-                List.of(new PhoneInput("8888" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
     }
 
     @Test
@@ -183,8 +183,7 @@ class FollowUpManagementIntegrationTest {
         assertThat(replay.completion().notes()).isEqualTo("Spoke with client");
 
         var other = inContext(contextA, () -> customers.create("Other customer", null,
-                List.of(new PhoneInput("8777" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         grantWhatsAppConsent(other);
         assertThatThrownBy(() -> inContext(contextA, () -> followUps.recordManualFollowUp(other.id(), 0,
                 "manual-integration-1"))).isInstanceOf(FollowUpConflictException.class);
@@ -247,12 +246,10 @@ class FollowUpManagementIntegrationTest {
         inContext(contextA, () -> followUps.configureCustomer(customer.id(), 14, LocalDate.now(), 0));
 
         var customerA2 = inContext(contextA, () -> customers.create("Customer A2", null,
-                List.of(new PhoneInput("8881" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
 
         var customerB = inContext(contextB, () -> customers.create("Customer B", null,
-                List.of(new PhoneInput("8882" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         var policyB = inContext(contextB, () -> contacts.get(customerB.id()));
         inContext(contextB, () -> contacts.changeConsent(customerB.id(), customerB.phones().getFirst().id(),
                 ContactChannel.WHATSAPP, ConsentStatus.GRANTED, ContactIntentSource.CUSTOMER_WRITTEN, policyB.version()));
@@ -537,8 +534,7 @@ class FollowUpManagementIntegrationTest {
         inContext(contextA, () -> followUps.configureCustomer(customer.id(), 14, tenantToday, 0));
 
         var overdueCustomer = inContext(contextA, () -> customers.create("Overdue customer", null,
-                List.of(new PhoneInput("8666" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         grantWhatsAppConsent(overdueCustomer);
         inContext(contextA, () -> followUps.configureCustomer(overdueCustomer.id(), 14,
                 tenantToday.minusDays(3), 0));
@@ -677,8 +673,7 @@ class FollowUpManagementIntegrationTest {
         assertThat(completed.created()).isTrue();
 
         var other = inContext(contextA, () -> customers.create("Operator dismiss customer", null,
-                List.of(new PhoneInput("8888" + String.format("%04d",
-                        Math.abs(UUID.randomUUID().hashCode()) % 10000), "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         grantWhatsAppConsent(other);
         var otherPolicy = inContext(operatorContext,
                 () -> followUps.configureCustomer(other.id(), 7, today, 0));

@@ -3,6 +3,7 @@
 package io.github.stevdrey.dokene.tenant.security;
 
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -349,7 +350,7 @@ class EnglishTemplateSendJourneyIntegrationTest {
 
     /** A customer with WhatsApp consent and an explicit next follow-up date of today. */
     private Customer dueCustomer(String name) throws Exception {
-        String local = "8888" + String.format("%04d", ThreadLocalRandom.current().nextInt(10_000));
+        String local = uniqueTestPhone();
         MockHttpServletResponse created = perform(post("/api/customers").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"displayName\":\"" + name + "\",\"phones\":[{\"number\":\"" + local
                         + "\",\"region\":\"CR\",\"primary\":true}]}"), workspace.operator);

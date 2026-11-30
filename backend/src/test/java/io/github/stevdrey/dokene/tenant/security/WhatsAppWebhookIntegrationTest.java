@@ -11,6 +11,7 @@ import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegratio
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.runtimeConnectionWithoutContext;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedMembership;
 import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.seedTenant;
+import static io.github.stevdrey.dokene.tenant.security.TenantSecurityIntegrationFixture.uniqueTestPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
@@ -630,8 +631,7 @@ class WhatsAppWebhookIntegrationTest {
     private UUID approved(Party party) throws Exception {
         Instant now = Instant.now();
         Customer customer = inContext(party.owner, () -> customers.create("Webhook customer", null,
-                List.of(new PhoneInput("8888" + String.format("%04d", ThreadLocalRandom.current().nextInt(10000)),
-                        "CR", true))));
+                List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         UUID contactId = customer.phones().getFirst().id();
         var policy = inContext(party.owner, () -> contacts.get(customer.id()));
         inContext(party.owner, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
