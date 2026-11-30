@@ -11,7 +11,7 @@
 # images hold 27.0.1.1 or later for both platforms, bump the digests and drop the jre-fixed-x64 stage and the JRE swap.
 # scripts/check-java4shell-runtime.sh reports which case applies.
 
-FROM eclipse-temurin:27-jdk@sha256:5e6d9093c7a8e95adfaa8828253c58f2c6820116d07a062440a778358807578a AS build
+FROM eclipse-temurin:27-jdk@sha256:f67511a7888677dbc4fb64ee6f17f9237c24d2b110f65a61716a3b516b6b3fa8 AS build
 WORKDIR /workspace
 # The Gradle and compiler JVMs of the build stage get the same interim mitigation as the runtime.
 ENV JAVA_TOOL_OPTIONS="-XX:-UseBASE64Intrinsics"
@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar -x tes
 # Vendor-fixed Temurin JRE for x64 (Adoptium release jdk-27.0.1.1+4; checksum from the Adoptium API, equal to the
 # .sha256.txt published beside the archive). ADD verifies the checksum before the archive is used. This stage only
 # unpacks (tar runs on any build platform); the runtime stage decides by TARGETARCH whether to use it.
-FROM eclipse-temurin:27-jre@sha256:acfb350b50e707addf3dcbb47f7052d1882d1e5f1670ce838a9c7838d82d4fe5 AS jre-fixed-x64
+FROM eclipse-temurin:27-jre@sha256:8f8cfda6393f63a029dbe83ceda4c19a31d268184662e96d9641f57afdaf870b AS jre-fixed-x64
 ADD --checksum=sha256:9e15835ca3451a0089aac2c3667c009bc2743b9cb15030a14c6f5ec05f8d5aaf \
     https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz \
     /tmp/temurin-jre.tar.gz
@@ -40,7 +40,7 @@ RUN mkdir -p /jre \
     && tar -xzf /tmp/temurin-jre.tar.gz -C /jre --strip-components=1 --no-same-owner \
     && rm /tmp/temurin-jre.tar.gz
 
-FROM eclipse-temurin:27-jre@sha256:acfb350b50e707addf3dcbb47f7052d1882d1e5f1670ce838a9c7838d82d4fe5 AS runtime
+FROM eclipse-temurin:27-jre@sha256:8f8cfda6393f63a029dbe83ceda4c19a31d268184662e96d9641f57afdaf870b AS runtime
 
 # On linux/amd64, replace the image's JRE wholesale with the fixed one, so no file of the unfixed build is left, and
 # fail the build unless it reports 27.0.1.1. No fixed aarch64 build existed yet: linux/arm64 keeps the image's JRE.
