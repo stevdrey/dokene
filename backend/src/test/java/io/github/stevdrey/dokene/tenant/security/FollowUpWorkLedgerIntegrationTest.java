@@ -55,6 +55,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +73,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @SpringBootTest(properties = "dokene.ai.provider=fake")
 class FollowUpWorkLedgerIntegrationTest {
+    /** Phone numbers are unique per tenant; a counter keeps them distinct where a random suffix could collide. */
+    private static final AtomicInteger PHONE_SUFFIXES = new AtomicInteger();
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final FollowUpWorkerId INSTANCE_A = new FollowUpWorkerId("instance-a");
     private static final FollowUpWorkerId INSTANCE_B = new FollowUpWorkerId("instance-b");
@@ -643,7 +646,7 @@ class FollowUpWorkLedgerIntegrationTest {
 
     private Customer consentedCustomer(TenantContext context, String name) throws Exception {
         Customer customer = inContext(context, () -> customers.create(name, null, List.of(new PhoneInput(
-                "8888" + String.format("%04d", Math.floorMod(UUID.randomUUID().hashCode(), 10000)), "CR", true))));
+                "8888" + String.format("%04d", PHONE_SUFFIXES.getAndIncrement() % 10000), "CR", true))));
         var policy = inContext(context, () -> contacts.get(customer.id()));
         UUID contactId = customer.phones().getFirst().id();
         inContext(context, () -> contacts.changeConsent(customer.id(), contactId, ContactChannel.WHATSAPP,
