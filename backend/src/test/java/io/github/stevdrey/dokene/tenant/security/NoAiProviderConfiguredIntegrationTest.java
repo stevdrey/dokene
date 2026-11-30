@@ -98,7 +98,7 @@ class NoAiProviderConfiguredIntegrationTest {
         assertThat(policy.cadenceDays()).isEqualTo(14);
 
         // Customer 1: Record manual follow-up
-        Customer c1 = createDueCustomer("Customer 1", "88880001", "order-101");
+        Customer c1 = createDueCustomer("Customer 1", "order-101");
         var eval1 = inContext(tenantContext, () -> followUps.evaluate(c1.id()));
         assertThat(eval1.status()).isIn(FollowUpStatus.DUE, FollowUpStatus.OVERDUE);
         var policy1 = inContext(tenantContext, () -> followUps.customerPolicy(c1.id()));
@@ -107,7 +107,7 @@ class NoAiProviderConfiguredIntegrationTest {
         assertThat(manualResult.created()).isTrue();
 
         // Customer 2: Snooze follow-up
-        Customer c2 = createDueCustomer("Customer 2", "88880002", "order-102");
+        Customer c2 = createDueCustomer("Customer 2", "order-102");
         var policy2 = inContext(tenantContext, () -> followUps.customerPolicy(c2.id()));
         var snoozed = inContext(tenantContext, () ->
                 followUps.snooze(c2.id(), LocalDate.now(ZoneId.of("America/Costa_Rica")).plusDays(5),
@@ -115,23 +115,23 @@ class NoAiProviderConfiguredIntegrationTest {
         assertThat(snoozed.snoozedUntil()).isNotNull();
 
         // Customer 3: Dismiss follow-up
-        Customer c3 = createDueCustomer("Customer 3", "88880003", "order-103");
+        Customer c3 = createDueCustomer("Customer 3", "order-103");
         var policy3 = inContext(tenantContext, () -> followUps.customerPolicy(c3.id()));
         var dismissed = inContext(tenantContext, () ->
                 followUps.dismiss(c3.id(), policy3.version(), "dismiss-key-1", "Customer requested dismissal"));
         assertThat(dismissed.created()).isTrue();
 
         // Customer 4: Verify due queue listing
-        Customer c4 = createDueCustomer("Customer 4", "88880004", "order-104");
+        Customer c4 = createDueCustomer("Customer 4", "order-104");
         var queue = inContext(tenantContext, () ->
                 followUps.dueQueue(new io.github.stevdrey.dokene.followup.application.FollowUpQueueQuery(null, null, 10)));
         assertThat(queue.items()).isNotEmpty();
         assertThat(queue.items().stream().anyMatch(item -> item.customerId().equals(c4.id()))).isTrue();
     }
 
-    private Customer createDueCustomer(String name, String phoneNum, String purchaseKey) throws Exception {
+    private Customer createDueCustomer(String name, String purchaseKey) throws Exception {
         Customer c = inContext(tenantContext, () -> customers.create(
-                name, null, List.of(new PhoneInput(phoneNum, "CR", true))));
+                name, null, List.of(new PhoneInput(uniqueTestPhone(), "CR", true))));
         UUID contactId = c.phones().getFirst().id();
         var cp = inContext(tenantContext, () -> contacts.get(c.id()));
         inContext(tenantContext, () -> contacts.changeConsent(c.id(), contactId, ContactChannel.WHATSAPP,

@@ -26,7 +26,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -40,17 +39,17 @@ public final class TenantSecurityIntegrationFixture {
     static final String TENANT_CONTEXT_SIGNING_KEY = randomSigningKey();
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(ComposeImages.postgres());
     private static final AtomicBoolean DATABASE_ROLES_CREATED = new AtomicBoolean();
-    private static final AtomicInteger TEST_PHONE_SUFFIXES = new AtomicInteger();
+    private static final TestPhoneAllocator TEST_PHONES = new TestPhoneAllocator();
 
     private TenantSecurityIntegrationFixture() {
     }
 
     /**
-     * A valid CR mobile number that is distinct for the first 10 000 calls in this JVM. Phones are unique per tenant
-     * and every test seeds fresh tenants, so a counter cannot collide where a random 4-digit suffix could.
+     * A valid CR mobile number never handed out before in this JVM. Phones are unique per tenant, so tests must not
+     * mix these with hardcoded {@code 8888NNNN} numbers in the same tenant; exhaustion fails fast instead of wrapping.
      */
     static String uniqueTestPhone() {
-        return "8888" + String.format("%04d", TEST_PHONE_SUFFIXES.getAndIncrement() % 10_000);
+        return TEST_PHONES.next();
     }
 
     public static void configure(DynamicPropertyRegistry registry) throws SQLException {

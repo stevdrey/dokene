@@ -286,7 +286,10 @@ class OutboundMessagingGuardIntegrationTest {
         OutboundMessage message = pendingMessage();
         OutboundMessage stored = inContext(ownerA, () -> messages.findById(tenantA.id().value(), message.id()))
                 .orElseThrow();
-        Map<String, String> rewrites = Map.of("body", "'Otro texto'", "recipient_phone", "'+50688880000'",
+        // A number never allocated before, so the recipient rewrite is a real change in any test order.
+        String otherPhone = "+506" + uniqueTestPhone();
+        assertThat(otherPhone).isNotEqualTo(stored.recipientPhone());
+        Map<String, String> rewrites = Map.of("body", "'Otro texto'", "recipient_phone", "'" + otherPhone + "'",
                 "action", "'REWRITTEN'", "template_intent", "'REWRITTEN'", "locale", "'en-US'",
                 "customer_id", "gen_random_uuid()", "contact_id", "gen_random_uuid()");
 
