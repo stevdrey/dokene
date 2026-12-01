@@ -16,9 +16,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Service;
@@ -63,6 +65,7 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     private final FollowUpSchedulerProperties properties;
     private final FollowUpWorkerId worker;
     private final Clock clock;
+    private final List<FollowUpTickObserver> observers;
     private final ReentrantLock tickLock = new ReentrantLock();
     private final AtomicReference<TenantId> cursor = new AtomicReference<>();
     private volatile boolean running;
@@ -71,10 +74,22 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     private final AtomicLong stops = new AtomicLong();
     private ScheduledExecutorService ticks;
 
+    /** A coordinator that no one observes. */
     public FollowUpSchedulingCoordinator(FollowUpSchedulingTenants tenants, FollowUpCandidateGenerator generator,
             FollowUpWorkLedger ledger, FollowUpWorkProcessor processor, FollowUpWorkHandler handler,
             ObjectProvider<FollowUpWorkAdmission> admission, TenantContextProvider contexts,
             FollowUpSchedulerProperties properties, FollowUpWorkProperties work, Clock clock) {
+        this(tenants, generator, ledger, processor, handler, admission, contexts, properties, work, clock, List.of());
+    }
+
+    /** {@code observers} are told about every scheduled tick after it ends (ADR 0042); they never change it. */
+    @Autowired
+    public FollowUpSchedulingCoordinator(FollowUpSchedulingTenants tenants, FollowUpCandidateGenerator generator,
+            FollowUpWorkLedger ledger, FollowUpWorkProcessor processor, FollowUpWorkHandler handler,
+            ObjectProvider<FollowUpWorkAdmission> admission, TenantContextProvider contexts,
+            FollowUpSchedulerProperties properties, FollowUpWorkProperties work, Clock clock,
+            List<FollowUpTickObserver> observers) {
+        this.observers = List.copyOf(observers);
         this.tenants = Objects.requireNonNull(tenants);
         this.generator = Objects.requireNonNull(generator);
         this.ledger = Objects.requireNonNull(ledger);
@@ -127,8 +142,9 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
      * recorded an unknown outcome for a handler's error.
      */
     void scheduledTick() {
+        TickSummary summary;
         try {
-            tick();
+            summary = tick();
         } catch (VirtualMachineError fatal) {
             if (!(fatal instanceof StackOverflowError)) {
                 log.error("Follow-up scheduler stopped by a virtual machine error; no later tick runs until restart; "
@@ -136,8 +152,33 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
                 throw fatal;
             }
             log.error("Follow-up scheduler tick failed; exceptionClass={}", fatal.getClass().getName());
+            notifyObservers(FollowUpTickObserver::onTickFailed);
+            return;
         } catch (RuntimeException | Error exception) {
             log.error("Follow-up scheduler tick failed; exceptionClass={}", exception.getClass().getName());
+            notifyObservers(FollowUpTickObserver::onTickFailed);
+            return;
+        }
+        notifyObservers(observer -> observer.onTick(summary));
+    }
+
+    /**
+     * Each observer guards itself; this is the last resort, under the same rule as the tick: only a virtual machine
+     * error other than a stack overflow escapes, and only after it is logged, so one observer never stops another or
+     * cancels later ticks.
+     */
+    private void notifyObservers(Consumer<FollowUpTickObserver> notification) {
+        for (FollowUpTickObserver observer : observers) {
+            try {
+                notification.accept(observer);
+            } catch (RuntimeException | Error failure) {
+                if (failure instanceof VirtualMachineError && !(failure instanceof StackOverflowError)) {
+                    log.error("Follow-up scheduler stopped by a virtual machine error in a tick observer; "
+                            + "no later tick runs until restart; exceptionClass={}", failure.getClass().getName());
+                    throw failure;
+                }
+                log.warn("Follow-up tick observer failed; exceptionClass={}", failure.getClass().getName());
+            }
         }
     }
 

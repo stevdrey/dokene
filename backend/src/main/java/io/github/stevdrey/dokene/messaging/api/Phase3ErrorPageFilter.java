@@ -25,11 +25,16 @@ import tools.jackson.databind.json.JsonMapper;
  * answers before Spring Boot's error controller, with the same response headers that controller's page would get.
  * It acts only on a {@code 500} for a Phase 3 path that is not yet committed: other routes, other statuses and the
  * empty {@code 503} of the database-outage and audit boundaries (written on the request dispatch itself) are untouched.
+ * The operations routes (ADR 0042) get the same treatment with an empty body, which is their error contract.
  */
 public class Phase3ErrorPageFilter extends OncePerRequestFilter {
     private static final List<PathPattern> PHASE3_PATHS = List.of(
             "/api/messages/**", "/api/messaging/**", "/api/templates/**", "/api/integrations/**",
             "/api/customers/*/messages").stream().map(PathPatternParser.defaultInstance::parse).toList();
+
+    /** Routes whose contract is an empty body on every error (ADR 0042): the same 500, with nothing written. */
+    private static final List<PathPattern> EMPTY_BODY_PATHS = List.of(
+            PathPatternParser.defaultInstance.parse("/api/operations/**"));
 
     private final JsonMapper json;
 
@@ -50,6 +55,13 @@ public class Phase3ErrorPageFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        if (isEmptyBodyInternalError(request) && !response.isCommitted()) {
+            if (request.getAttribute(RequestDispatcher.ERROR_EXCEPTION) instanceof Throwable failure) {
+                UnexpectedFailures.log(failure);
+            }
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            return;
+        }
         if (!isPhase3InternalError(request) || response.isCommitted()) {
             chain.doFilter(request, response);
             return;
@@ -66,6 +78,18 @@ public class Phase3ErrorPageFilter extends OncePerRequestFilter {
     static boolean isPhase3Path(String uri) {
         PathContainer path = PathContainer.parsePath(uri);
         return PHASE3_PATHS.stream().anyMatch(pattern -> pattern.matches(path));
+    }
+
+    static boolean isEmptyBodyPath(String uri) {
+        PathContainer path = PathContainer.parsePath(uri);
+        return EMPTY_BODY_PATHS.stream().anyMatch(pattern -> pattern.matches(path));
+    }
+
+    private static boolean isEmptyBodyInternalError(HttpServletRequest request) {
+        return request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE) instanceof Integer status
+                && status == HttpServletResponse.SC_INTERNAL_SERVER_ERROR
+                && request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI) instanceof String uri
+                && isEmptyBodyPath(uri);
     }
 
     private static boolean isPhase3InternalError(HttpServletRequest request) {

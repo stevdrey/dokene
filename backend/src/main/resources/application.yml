@@ -172,6 +172,23 @@ dokene:
       tenant-per-day: ${DOKENE_ADMISSION_CANDIDATES_TENANT_PER_DAY:200}
     lock-timeout: ${DOKENE_ADMISSION_LOCK_TIMEOUT:1s}
     prune-batch: ${DOKENE_ADMISSION_PRUNE_BATCH:500}
+  operations:
+    # Operations read model (ADR 0042): GET /api/operations/summary shows a tenant member their own follow-up backlog,
+    # the scheduler's last run state and the provider health. Read once at startup. Values outside their bounds stop
+    # startup.
+    summary:
+      # Ceiling of each backlog count (1 to 10000); a larger backlog reads as the cap with capped=true.
+      count-cap: ${DOKENE_OPERATIONS_SUMMARY_COUNT_CAP:1000}
+      # Statement timeout of each section read, and lock and statement timeout of the scheduler run row write
+      # (100ms to 10s). Must be shorter than dokene.datasource.statement-timeout.
+      read-timeout: ${DOKENE_OPERATIONS_SUMMARY_READ_TIMEOUT:2s}
+      # Calls per member per minute (1 to 600), kept in memory per instance.
+      actor-calls-per-minute: ${DOKENE_OPERATIONS_SUMMARY_ACTOR_CALLS:30}
+      # A high safety ceiling per tenant, not a working limit; at least the member value.
+      tenant-calls-per-minute: ${DOKENE_OPERATIONS_SUMMARY_TENANT_CALLS:600}
+    # A last recorded tick older than this reads as STALE (at most 24h). Where the scheduler is active it must be
+    # greater than dokene.follow-up.scheduler.interval plus twice max-tick-duration, or startup fails.
+    last-run-stale-after: ${DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER:5m}
   follow-up:
     scheduler:
       # Recurring candidate generation and work processing (issue 463, ADR 0040). Off by default; read once at startup,
