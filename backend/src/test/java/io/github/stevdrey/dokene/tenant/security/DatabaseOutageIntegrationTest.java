@@ -51,6 +51,8 @@ import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {"dokene.datasource.unavailable-retry-after=7s",
         "dokene.datasource.statement-timeout=300ms",
+        // The operations read timeout must stay shorter than the statement timeout above (ADR 0042).
+        "dokene.operations.summary.read-timeout=200ms",
         "dokene.security.cors.allowed-origins=" + DatabaseOutageIntegrationTest.SPA_ORIGIN})
 class DatabaseOutageIntegrationTest {
     static final String SPA_ORIGIN = "http://localhost:5173";

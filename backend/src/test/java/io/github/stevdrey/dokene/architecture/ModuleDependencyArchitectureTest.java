@@ -17,6 +17,11 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import io.github.stevdrey.dokene.admission.archfixture.AdmissionDependsOnMessagingFixture;
+import java.util.List;
+import io.github.stevdrey.dokene.messaging.application.ProviderHealthReader;
+import io.github.stevdrey.dokene.followup.application.FollowUpWorkLedgerRepository;
+import io.github.stevdrey.dokene.operations.application.LastRunState;
+import io.github.stevdrey.dokene.operations.archfixture.OperationsReachesLedgerFixture;
 import io.github.stevdrey.dokene.ai.application.AiDraftRequest;
 import io.github.stevdrey.dokene.ai.application.AiProvider;
 import io.github.stevdrey.dokene.ai.application.AiRecommendationRequest;
@@ -130,6 +135,33 @@ class ModuleDependencyArchitectureTest {
                             javaClass -> javaClass.getPackageName().startsWith(ROOT + ".")
                                     && !javaClass.getPackageName().startsWith(ROOT + ".ratelimit")))
             .because("issue 208: the shared sliding window is used by followup and integration, so it depends on neither");
+
+    private static final List<String> OPERATIONS_MAY_READ = List.of(ROOT + ".operations", ROOT + ".tenant",
+            ROOT + ".database", ROOT + ".ratelimit", ROOT + ".http", ROOT + ".followup.application",
+            ROOT + ".followup.domain", ROOT + ".messaging.domain");
+
+    private static final ArchRule OPERATIONS_ONLY_READS = noClasses().that()
+            .resideInAPackage(ROOT + ".operations..")
+            .should().dependOnClassesThat(
+                    com.tngtech.archunit.base.DescribedPredicate.describe(
+                            "a Dokene class outside the read ports the operations module may use",
+                            javaClass -> javaClass.getPackageName().startsWith(ROOT + ".")
+                                    && OPERATIONS_MAY_READ.stream().noneMatch(allowed ->
+                                            javaClass.getPackageName().equals(allowed)
+                                                    || javaClass.getPackageName().startsWith(allowed + "."))
+                                    // The one messaging port, with its nested status record.
+                                    && !javaClass.getName().startsWith(ProviderHealthReader.class.getName())))
+            .orShould().dependOnClassesThat(JavaClass.Predicates.belongToAnyOf(FollowUpWorkLedgerRepository.class,
+                    MessagingProvider.class, OutboundDispatchService.class))
+            .orShould().dependOnClassesThat().haveSimpleNameContaining("Dispatch")
+            .because("ADR 0042: the operations module only reads, through small ports; it never claims work, never "
+                    + "sends and never reaches a dispatch class");
+
+    private static final ArchRule NOTHING_DEPENDS_ON_OPERATIONS = noClasses().that()
+            .resideOutsideOfPackage(ROOT + ".operations..")
+            .should().dependOnClassesThat().resideInAPackage(ROOT + ".operations..")
+            .because("ADR 0042: the operations module is a leaf; the scheduler reaches it only through its own "
+                    + "FollowUpTickObserver port");
 
     private static final ArchRule ADMISSION_DEPENDS_ONLY_ON_TENANT_AND_DATABASE = noClasses().that()
             .resideInAPackage(ROOT + ".admission..")
@@ -253,6 +285,30 @@ class ModuleDependencyArchitectureTest {
                 .importClasses(AdmissionDependsOnMessagingFixture.class, MessageStatus.class);
 
         assertThat(ADMISSION_DEPENDS_ONLY_ON_TENANT_AND_DATABASE.evaluate(fixture).hasViolation()).isTrue();
+    }
+
+    @Test
+    void operationsOnlyReadsThroughItsPortsAndNothingDependsOnIt() {
+        OPERATIONS_ONLY_READS.check(production);
+        NOTHING_DEPENDS_ON_OPERATIONS.check(production);
+    }
+
+    /** Negative proof (ADR 0042): an operations class reaching the work ledger repository is reported by both rules. */
+    @Test
+    void anOperationsClassThatReachesTheLedgerFailsTheReadRule() {
+        JavaClasses fixture = new ClassFileImporter()
+                .importClasses(OperationsReachesLedgerFixture.class, FollowUpWorkLedgerRepository.class);
+        JavaClasses dependent = new ClassFileImporter()
+                .importClasses(DependsOnOperationsFixture.class, LastRunState.class);
+
+        assertThat(OPERATIONS_ONLY_READS.evaluate(fixture).hasViolation()).isTrue();
+        assertThat(NOTHING_DEPENDS_ON_OPERATIONS.evaluate(dependent).hasViolation()).isTrue();
+    }
+
+    /** Stands for a class of another module that uses an operations type. */
+    private static final class DependsOnOperationsFixture {
+        @SuppressWarnings("unused")
+        private LastRunState state;
     }
 
     @Test
