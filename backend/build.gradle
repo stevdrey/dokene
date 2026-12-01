@@ -66,6 +66,9 @@ tasks.named('test') {
     // change there must rerun them.
     inputs.file('../compose.yaml').withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'dokene.test.compose-file', file('../compose.yaml').absolutePath
+    // The Spring test context cache keeps one application context per distinct test configuration, and the suite
+    // has more of them than fit in the 512 MB default of a test worker (issue #504).
+    maxHeapSize = '1g'
 }
 
 // Spike evidence (e.g. Issue #180) relies on wall-clock socket timings and long race loops; it is run on demand,
