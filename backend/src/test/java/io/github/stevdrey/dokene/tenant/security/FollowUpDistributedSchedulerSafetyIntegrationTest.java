@@ -264,9 +264,11 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
     /**
      * Two instances generate for the same tenants against the real B2 candidate budget: together they never record more
      * than a tenant's daily budget, a noisy tenant leaves its neighbour's budget untouched, and a cycle the budget
-     * refused gets no candidate, no work item and no attempt, and is recorded once the day has room again. Both
-     * instances share the one budget bean of this JVM, so this proves the totals and the stored admission rows; that the
-     * database count holds across processes is {@code AdmissionBudgetContentionIntegrationTest}'s to prove.
+     * refused gets no candidate, no work item and no attempt, and is recorded and charged once the day has room again.
+     * Both instances share the one budget bean of this JVM, so this proves the totals and the stored admission rows, not
+     * enforcement across processes. {@code AdmissionBudgetContentionIntegrationTest} adds PostgreSQL contention between
+     * separate connections and transactions, still in one JVM; B2 and the composed scheduler across separate processes
+     * are not exercised here.
      */
     @Test
     void twoInstancesShareTheRealCandidateBudgetAndARefusedCycleStaysDueWithoutAnAttempt() throws Exception {
@@ -295,28 +297,35 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         assertThat(candidateAdmissions(tenantA)).isEqualTo(DAILY_CANDIDATES);
         assertThat(candidates(tenantB)).hasSize(2);
         assertThat(candidateAdmissions(tenantB)).isEqualTo(2);
-        for (Tenant tenant : List.of(tenantA, tenantB)) {
-            assertThat(items(tenant)).allSatisfy(item -> {
-                assertThat(item.state()).isEqualTo(FollowUpWorkState.COMPLETED);
-                assertThat(item.attempts()).isEqualTo(1);
-            });
-        }
+        assertOneCompletedItemPerCandidate(tenantA, DAILY_CANDIDATES);
+        assertOneCompletedItemPerCandidate(tenantB, 2);
         Set<UUID> refused = new HashSet<>(noisy.stream().map(customer -> customer.id().value()).toList());
         customerIds(tenantA).forEach(refused::remove);
         assertThat(refused).hasSize(3);
 
-        // The rolling day passes for tenant A: the refused cycles are still due and are recorded exactly once.
+        // The rolling day passes for tenant A: the refused cycles are still due, and are recorded and charged once.
         forgetCandidateAdmissions(tenantA);
         TickSummary later = instanceB.tick();
 
         assertThat(later.candidatesRecorded()).isEqualTo(3);
         assertThat(later.failures()).isZero();
-        assertThat(customerIds(tenantA)).hasSize(DAILY_CANDIDATES + 3).containsAll(refused);
-        assertThat(items(tenantA)).allSatisfy(item -> {
+        assertThat(candidateAdmissions(tenantA)).as("admissions charged after the reset").isEqualTo(3);
+        assertThat(candidateAdmissions(tenantB)).isEqualTo(2);
+        assertOneCompletedItemPerCandidate(tenantA, DAILY_CANDIDATES + 3);
+        assertOneCompletedItemPerCandidate(tenantB, 2);
+        assertThat(customerIds(tenantA)).containsExactlyInAnyOrderElementsOf(noisy.stream()
+                .map(customer -> customer.id().value()).toList());
+    }
+
+    /** Exactly {@code count} candidates, each with exactly one work item, completed on its first attempt. */
+    private void assertOneCompletedItemPerCandidate(Tenant tenant, int count) {
+        List<FollowUpWorkItem> work = items(tenant);
+        assertThat(work).hasSize(count).allSatisfy(item -> {
             assertThat(item.state()).isEqualTo(FollowUpWorkState.COMPLETED);
             assertThat(item.attempts()).isEqualTo(1);
         });
-        assertThat(candidates(tenantB)).hasSize(2);
+        assertThat(work).extracting(FollowUpWorkItem::candidateId).containsExactlyInAnyOrderElementsOf(
+                candidates(tenant).stream().map(FollowUpCandidate::id).toList());
     }
 
     /**
