@@ -103,6 +103,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -126,6 +127,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 @SpringBootTest(properties = {"dokene.ai.provider=fake", "dokene.admission.candidates.enabled=true",
         "dokene.admission.candidates.tenant-per-day="
                 + FollowUpDistributedSchedulerSafetyIntegrationTest.DAILY_CANDIDATES})
+// The pool size and budget settings are this class's own, so its context is closed rather than kept cached.
+@DirtiesContext
 class FollowUpDistributedSchedulerSafetyIntegrationTest {
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
@@ -261,7 +264,9 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
     /**
      * Two instances generate for the same tenants against the real B2 candidate budget: together they never record more
      * than a tenant's daily budget, a noisy tenant leaves its neighbour's budget untouched, and a cycle the budget
-     * refused gets no candidate, no work item and no attempt, and is recorded once the day has room again.
+     * refused gets no candidate, no work item and no attempt, and is recorded once the day has room again. Both
+     * instances share the one budget bean of this JVM, so this proves the totals and the stored admission rows; that the
+     * database count holds across processes is {@code AdmissionBudgetContentionIntegrationTest}'s to prove.
      */
     @Test
     void twoInstancesShareTheRealCandidateBudgetAndARefusedCycleStaysDueWithoutAnAttempt() throws Exception {
@@ -534,6 +539,7 @@ class FollowUpDistributedSchedulerSafetyIntegrationTest {
         assertThat(candidates(tenantB)).isEmpty();
         assertThat(items(tenantB)).isEmpty();
         assertThat(budget.tenantsAsked()).isEmpty();
+        assertThat(candidateAdmissions(tenantB)).isZero();
     }
 
     /** What the scheduler writes stays inside its tenant: forced RLS hides it and the runtime role cannot delete it. */
