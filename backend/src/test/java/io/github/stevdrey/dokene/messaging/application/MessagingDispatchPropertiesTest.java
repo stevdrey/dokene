@@ -36,6 +36,17 @@ class MessagingDispatchPropertiesTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot be negative");
     }
 
+    /**
+     * covers: issue 496 (ADR 0041): the retired per minute setting is no longer part of dokene.messaging. A value the
+     * old validation refused (below 1) now binds without effect, so a deployment that still sets it keeps starting.
+     */
+    @Test
+    void theRetiredSendRateSettingIsIgnored() {
+        MessagingDispatchProperties bound = bind(Map.of("dokene.messaging.send-rate-per-tenant-per-minute", "0"));
+
+        assertThat(bound).isEqualTo(new MessagingDispatchProperties(null, null, null));
+    }
+
     private static MessagingDispatchProperties bind(Map<String, String> properties) {
         return new Binder(new MapConfigurationPropertySource(properties))
                 .bindOrCreate("dokene.messaging", MessagingDispatchProperties.class);

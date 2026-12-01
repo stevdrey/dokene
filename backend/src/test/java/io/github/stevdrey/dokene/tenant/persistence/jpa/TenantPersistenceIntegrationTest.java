@@ -115,7 +115,7 @@ class TenantPersistenceIntegrationTest {
 
     @Test
     void migratesTheTenantFoundationWithLeastPrivilegeRuntimeAccess() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("52");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("53");
         assertThat(jdbcTemplate.queryForList(
                 "SELECT tablename FROM pg_tables WHERE schemaname = 'dokene' ORDER BY tablename",
                 String.class
@@ -129,7 +129,7 @@ class TenantPersistenceIntegrationTest {
                 "outbound_message_idempotency_keys", "outbound_message_resolutions", "outbound_messages",
                 "outbound_send_attempts", "platform_send_admissions",
                 "provider_health", "provider_webhook_events", "purchase_history", "purchases",
-                "tenant_budget_admissions",
+                "scheduler_runs", "tenant_budget_admissions",
                 "tenant_context_signing_keys", "tenant_follow_up_policies", "tenant_memberships",
                 "tenant_messaging_integrations", "tenant_provider_templates", "tenant_send_pauses", "tenants",
                 "workspace_provisioning_records");
@@ -146,7 +146,7 @@ class TenantPersistenceIntegrationTest {
                 "outbound_message_idempotency_keys", "outbound_message_resolutions", "outbound_messages",
                 "outbound_send_attempts", "platform_send_admissions",
                 "provider_health", "provider_webhook_events", "purchase_history", "purchases",
-                "tenant_budget_admissions",
+                "scheduler_runs", "tenant_budget_admissions",
                 "tenant_follow_up_policies", "tenant_memberships", "tenant_messaging_integrations",
                 "tenant_provider_templates", "tenant_send_pauses", "tenants");
         assertThat(tableOwner("customer_consent_history")).isEqualTo(MIGRATION_ROLE);
@@ -176,6 +176,7 @@ class TenantPersistenceIntegrationTest {
         assertThat(tableOwner("tenant_memberships")).isEqualTo(MIGRATION_ROLE);
         assertThat(tableOwner("ai_token_usage")).isEqualTo(MIGRATION_ROLE);
         assertThat(tableOwner("provider_health")).isEqualTo(MIGRATION_ROLE);
+        assertThat(tableOwner("scheduler_runs")).isEqualTo(MIGRATION_ROLE);
         assertThat(tableOwner("tenant_budget_admissions")).isEqualTo(MIGRATION_ROLE);
         assertThat(tableOwner("platform_send_admissions")).isEqualTo(MIGRATION_ROLE);
         assertThat(tableOwner("tenant_send_pauses")).isEqualTo(MIGRATION_ROLE);

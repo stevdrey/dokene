@@ -15,6 +15,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.stevdrey.dokene.admission.AdmissionBudget;
+import io.github.stevdrey.dokene.admission.AdmissionDecision;
+import io.github.stevdrey.dokene.admission.AdmissionDenialReason;
 import io.github.stevdrey.dokene.ai.domain.SemanticAction;
 import io.github.stevdrey.dokene.ai.domain.SemanticTemplateIntent;
 import io.github.stevdrey.dokene.customer.application.ContactPolicyRepository;
@@ -48,6 +51,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class SendPolicyGateTest {
     private static final TemplateContent CONTENT = new TemplateContent(null, "Synthetic body", null);
@@ -58,6 +63,7 @@ class SendPolicyGateTest {
     private final MessageSendGuards guards = mock(MessageSendGuards.class);
     private final ApprovalBindingAssembler bindings = mock(ApprovalBindingAssembler.class);
     private final OutboundSafetyControl safety = mock(OutboundSafetyControl.class);
+    private final AdmissionBudget budget = mock(AdmissionBudget.class);
 
     private final TenantId tenantId = TenantId.random();
     private final TenantContext context = new TenantContext(tenantId, new IdentityId(UUID.randomUUID()),
@@ -107,7 +113,7 @@ class SendPolicyGateTest {
         approvedWith(ApprovalFingerprint.of(binding));
         when(bindings.bind(approved, customer, sender)).thenReturn(binding);
 
-        OutboundSendCommand command = gate(new MessagingDispatchProperties(null, Duration.ZERO, null, null))
+        OutboundSendCommand command = gate(new MessagingDispatchProperties(null, Duration.ZERO, null))
                 .evaluate(context, customer, approved, NOW);
 
         assertThat(command.parameters()).containsExactly("Ana", BODY);
@@ -115,29 +121,29 @@ class SendPolicyGateTest {
         verify(bindings).bind(approved, customer, sender);
     }
 
-    @Test
-    void theTenantRateRefusalCarriesTheRemainingWindow() {
-        UUID tenant = approved.tenantId();
-        when(messages.countAttemptsStartedSince(tenant, NOW.minus(Duration.ofMinutes(1)))).thenReturn(30);
-        when(messages.oldestAttemptStartedSince(tenant, NOW.minus(Duration.ofMinutes(1))))
-                .thenReturn(Optional.of(NOW.minusSeconds(45)));
+    /** covers: issue 496 (ADR 0041): every budget denial is the one tenant facing RATE_LIMITED with its delay. */
+    @ParameterizedTest
+    @EnumSource(AdmissionDenialReason.class)
+    void everyBudgetDenialIsRateLimitedWithTheDelayOfTheDenial(AdmissionDenialReason reason) {
+        when(budget.admitSend(tenantId))
+                .thenReturn(new AdmissionDecision.Denied(reason, Duration.ofSeconds(15)));
 
-        // The oldest counted attempt leaves the one-minute window in 15 seconds.
-        assertThatThrownBy(() -> gate(defaults()).requireRateBudget(tenant, NOW))
-                .isInstanceOfSatisfying(MessagingRateLimitedException.class, throttled -> {
-                    assertThat(throttled.code()).isEqualTo(MessagingErrorCode.RATE_LIMITED);
-                    assertThat(throttled.retryAfter()).isEqualTo(Duration.ofSeconds(15));
+        assertThatThrownBy(() -> gate(defaults()).requireSendBudget(tenantId))
+                .isInstanceOfSatisfying(MessagingRateLimitedException.class, limited -> {
+                    assertThat(limited.code()).isEqualTo(MessagingErrorCode.RATE_LIMITED);
+                    assertThat(limited.retryAfter()).isEqualTo(Duration.ofSeconds(15));
+                    // The reason stays in the budget's counters and logs: no tenant learns about other traffic.
+                    assertThat(limited).hasMessageNotContaining(reason.name());
                 });
-        // The budget lock is the caller's, taken before it reads the clock it passes in.
-        verify(messages, never()).acquireSendBudgetLock(any());
     }
 
     @Test
-    void aTenantBelowTheRateIsAdmitted() {
-        when(messages.countAttemptsStartedSince(approved.tenantId(), NOW.minus(Duration.ofMinutes(1))))
-                .thenReturn(29);
+    void anAdmittedSendPassesTheBudget() {
+        when(budget.admitSend(tenantId)).thenReturn(new AdmissionDecision.Admitted());
 
-        gate(defaults()).requireRateBudget(approved.tenantId(), NOW);
+        gate(defaults()).requireSendBudget(tenantId);
+
+        verify(budget).admitSend(tenantId);
     }
 
     @Test
@@ -169,7 +175,7 @@ class SendPolicyGateTest {
         // The template was re-verified with named placeholders after the approval.
         resolvesAs(resolver, TemplateParameterFormat.NAMED);
 
-        assertRefused(new SendPolicyGate(messages, guards, real, safety, defaults()), approved,
+        assertRefused(new SendPolicyGate(messages, guards, real, safety, budget, defaults()), approved,
                 MessagingErrorCode.APPROVAL_INVALIDATED);
     }
 
@@ -187,7 +193,7 @@ class SendPolicyGateTest {
         doThrow(new MessagingRefusedException(MessagingErrorCode.BODY_REJECTED)).when(guards)
                 .checkRendered(any(), any(), any(), any(), any());
 
-        assertRefused(new SendPolicyGate(messages, guards, real, safety, defaults()), approved,
+        assertRefused(new SendPolicyGate(messages, guards, real, safety, budget, defaults()), approved,
                 MessagingErrorCode.BODY_REJECTED);
     }
 
@@ -221,7 +227,7 @@ class SendPolicyGateTest {
         approvedWith(ApprovalFingerprint.of(retriedBinding));
         when(bindings.bind(retried, customer, sender)).thenReturn(retriedBinding);
 
-        assertRefused(gate(new MessagingDispatchProperties(1, null, null, null)), retried,
+        assertRefused(gate(new MessagingDispatchProperties(1, null, null)), retried,
                 MessagingErrorCode.SEND_ATTEMPTS_EXHAUSTED);
     }
 
@@ -243,8 +249,8 @@ class SendPolicyGateTest {
         assertThat(command.recipientPhone()).isEqualTo(approved.recipientPhone());
         verify(guards).check(customer, approved.contactId(), approved.action(), approved.templateIntent(),
                 approved.body(), approved.locale(), Optional.empty());
-        // The tenant rate is the caller's last step, under its lock; the policy evaluation never counts it.
-        verify(messages, never()).countAttemptsStartedSince(any(), any());
+        // The send budget is the caller's last step; the policy evaluation never asks it.
+        verifyNoInteractions(budget);
     }
 
     @Test
@@ -262,11 +268,11 @@ class SendPolicyGateTest {
     }
 
     private SendPolicyGate gate(MessagingDispatchProperties properties) {
-        return new SendPolicyGate(messages, guards, bindings, safety, properties);
+        return new SendPolicyGate(messages, guards, bindings, safety, budget, properties);
     }
 
     private static MessagingDispatchProperties defaults() {
-        return new MessagingDispatchProperties(null, null, null, null);
+        return new MessagingDispatchProperties(null, null, null);
     }
 
     private static void resolvesAs(TemplateMappingResolver resolver, TemplateParameterFormat format) {

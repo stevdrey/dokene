@@ -150,7 +150,6 @@ Send policy bounds:
 | --- | --- | --- |
 | `dokene.messaging.max-send-attempts` | 3 | `SEND_ATTEMPTS_EXHAUSTED` |
 | `dokene.messaging.min-contact-interval` | 24h | `CONTACT_FREQUENCY_EXCEEDED` |
-| `dokene.messaging.send-rate-per-tenant-per-minute` | 30 | `429 RATE_LIMITED` with `Retry-After` |
 | `dokene.messaging.send-timeout` | 10s | Past the deadline the provider call is interrupted and its outcome is unknown |
 | `dokene.messaging.outbound.enabled` | false | `OUTBOUND_DISABLED_GLOBALLY` for every tenant while off; bound once at startup, so a change needs a restart (spec 0008) |
 
@@ -180,9 +179,9 @@ A value outside its bounds stops startup. Meters: `dokene.messaging.provider.hea
 
 A disable or revocation that commits after the claim cannot retract a call already in flight; it stops later sends only. Application duplicate suppression is not proof of exactly-once delivery by the provider. Live sending is off by default: the global switch `dokene.messaging.outbound.enabled` and each tenant's switch must both be on (see [Disabling and re enabling outbound sending](#disabling-and-re-enabling-outbound-sending)); the template schema check (#218) is in place.
 
-### Admission budget (ADR 0041, issue 459)
+### Admission budget (ADR 0041, issues 459 and 496)
 
-The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is built and proven. **The send path does not call it yet**: until the coordinated wiring change replaces `SendPolicyGate.requireRateBudget` with it, the per minute check above is the only send limit in force. Recurring follow-up generation does call it (issue 499): each candidate it records is admitted with `admitCandidate`, and a refused cycle stays due for a later scan. While `dokene.admission.candidates.enabled` is off, the default, the scheduler's generation stage records nothing. `dokene.admission.decisions` counts decisions, including candidate admissions a scan later undid with its savepoint, so it can show more admitted candidates than were kept; the kept count is the `CANDIDATE` rows of `tenant_budget_admissions`.
+The shared admission budget ([ADR 0041](../adr/0041-shared-admission-budget.md)) is the one rate limiter on a send. The claim asks it last, right before the provider health gate (`SendPolicyGate.requireSendBudget`), and every denial, whatever its reason, answers `429 RATE_LIMITED` with `Retry-After`, calls no provider and counts nowhere. A send that Meta throttles (HTTP 429, or one of its rate limit error codes, the pair limit 131056 included for now, see issue 497) pauses that tenant's sends for `throttle-pause`. It replaced `dokene.messaging.send-rate-per-tenant-per-minute`, which no longer exists. Recurring follow-up generation calls it too (issue 499): each candidate it records is admitted with `admitCandidate`, and a refused cycle stays due for a later scan. While `dokene.admission.candidates.enabled` is off, the default, the scheduler's generation stage records nothing. `dokene.admission.decisions` counts decisions, including candidate admissions a scan later undid with its savepoint, so it can show more admitted candidates than were kept; the kept count is the `CANDIDATE` rows of `tenant_budget_admissions`.
 
 `AdmissionBudget` (package `admission`) answers `Admitted` or `Denied(reason, retryAfter)`. A denial means "not attempted, try later"; it is never a failed attempt.
 
@@ -198,7 +197,7 @@ The counts live in `tenant_budget_admissions`, `platform_send_admissions` and `t
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `dokene.admission.send.tenant-per-minute` | 30 | The tenant's own limit per 60 seconds. Reads `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE`, the same variable as the current check. |
+| `dokene.admission.send.tenant-per-minute` | 30 | The tenant's own limit per 60 seconds. Reads `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE`, the variable of the retired messaging setting. |
 | `dokene.admission.send.tenant-per-day` | 500 | Per tenant per rolling 24 hours (at least `tenant-per-minute`). |
 | `dokene.admission.send.global-per-minute` | 120 | All tenants together per 60 seconds. |
 | `dokene.admission.send.tenant-share-percent` | 25 | The part of the global limit one tenant may use (1 to 100), rounded down, never below 1. |
@@ -208,7 +207,7 @@ The counts live in `tenant_budget_admissions`, `platform_send_admissions` and `t
 | `dokene.admission.lock-timeout` | 1s | Longest wait for a budget lock (100ms to 5s). |
 | `dokene.admission.prune-batch` | 500 | Old rows deleted per admission (1 to 5000). |
 
-A value outside its bounds stops startup, and a change needs a restart of every instance. **Upgrade note:** `tenant-per-day` must be at least `tenant-per-minute`, and `tenant-per-minute` reads the existing variable. A deployment that set `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE` above 500 must also set `DOKENE_ADMISSION_SEND_TENANT_PER_DAY` to at least that value, or the service will not start. Meters: `dokene.admission.decisions` (`kind`: `SEND` or `CANDIDATE`, `outcome`: `ADMITTED` or `DENIED`, `reason`: the denial reason or `NONE`) and `dokene.admission.store.failures` (`operation`: `SEND` or `CANDIDATE` for an admission that a failure turned into `STATE_UNAVAILABLE`, `THROTTLE_SIGNAL` for a pause that could not be stored). A denial writes one log line with the kind, the reason and the cause, at most one per kind and reason every 10 seconds on an instance. The cause is `none`, or the exception class and SQLSTATE of the failure behind a `STATE_UNAVAILABLE` (for example `UncategorizedSQLException/55P03` for a lock timeout), never its message.
+A value outside its bounds stops startup, and a change needs a restart of every instance. **Upgrade note:** `tenant-per-day` must be at least `tenant-per-minute`, and `tenant-per-minute` reads the existing variable. A deployment that set `DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE` above 500 must also set `DOKENE_ADMISSION_SEND_TENANT_PER_DAY` to at least that value, or the service will not start. The property `dokene.messaging.send-rate-per-tenant-per-minute` itself is ignored since issue 496: a deployment that set that key directly (a profile file, `-D`, or `DOKENE_MESSAGING_SENDRATEPERTENANTPERMINUTE`) falls back to 30 with no warning and must set `dokene.admission.send.tenant-per-minute` or the variable above. Meters: `dokene.admission.decisions` (`kind`: `SEND` or `CANDIDATE`, `outcome`: `ADMITTED` or `DENIED`, `reason`: the denial reason or `NONE`) and `dokene.admission.store.failures` (`operation`: `SEND` or `CANDIDATE` for an admission that a failure turned into `STATE_UNAVAILABLE`, `THROTTLE_SIGNAL` for a pause that could not be stored). A denial writes one log line with the kind, the reason and the cause, at most one per kind and reason every 10 seconds on an instance. The cause is `none`, or the exception class and SQLSTATE of the failure behind a `STATE_UNAVAILABLE` (for example `UncategorizedSQLException/55P03` for a lock timeout), never its message.
 
 For the wiring: show a tenant only `429 RATE_LIMITED` with `Retry-After` for every budget reason and for `STATE_UNAVAILABLE`, and keep the reason in counters and logs.
 

@@ -13,6 +13,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.github.stevdrey.dokene.audit.testsupport.MutableClock;
 import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordinator.TickSummary;
 import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordinator.TickSummary.Outcome;
@@ -35,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -500,6 +504,114 @@ class FollowUpSchedulingCoordinatorTest {
     }
 
     @Test
+    void observersSeeEveryScheduledTickAndOnlyScheduledTicks() {
+        tenants(1);
+        RecordingObserver observer = new RecordingObserver();
+        FollowUpSchedulingCoordinator disabled = observed(tenants, properties(null, null, null, 10, 5), observer);
+        FollowUpSchedulingCoordinator enabled = observed(tenants, properties(true, true, true, 10, 5), observer);
+
+        disabled.scheduledTick();
+        enabled.scheduledTick();
+        // A direct call notifies nobody.
+        enabled.tick();
+
+        assertThat(observer.summaries).extracting(TickSummary::outcome).containsExactly(Outcome.DISABLED, Outcome.RAN);
+        assertThat(observer.failures).isZero();
+    }
+
+    @Test
+    void observersHearOfAFailedTickButNotOfAFatalOne() {
+        RecordingObserver observer = new RecordingObserver();
+        observed((after, limit) -> {
+            throw new AssertionError("an error from a dependency");
+        }, properties(true, true, true, 10, 5), observer).scheduledTick();
+        observed((after, limit) -> {
+            throw new StackOverflowError();
+        }, properties(true, true, true, 10, 5), observer).scheduledTick();
+        assertThat(observer.failures).isEqualTo(2);
+
+        FollowUpSchedulingCoordinator fatal = observed((after, limit) -> {
+            throw new OutOfMemoryError();
+        }, properties(true, true, true, 10, 5), observer);
+        assertThatThrownBy(fatal::scheduledTick).isInstanceOf(OutOfMemoryError.class);
+        assertThat(observer.failures).isEqualTo(2);
+        assertThat(observer.summaries).isEmpty();
+    }
+
+    @Test
+    void aFailingObserverNeverStopsTheOthersOrLaterTicks() {
+        tenants(1);
+        FollowUpTickObserver throwing = new FollowUpTickObserver() {
+            @Override
+            public void onTick(TickSummary summary) {
+                throw new IllegalStateException("an observer failure");
+            }
+
+            @Override
+            public void onTickFailed() {
+                throw new AssertionError("an observer error");
+            }
+        };
+        RecordingObserver after = new RecordingObserver();
+        FollowUpSchedulingCoordinator running = observed(tenants, properties(true, true, true, 10, 5), throwing,
+                after);
+        FollowUpSchedulingCoordinator failing = observed((cursor, limit) -> {
+            // A RuntimeException here would be a TENANTS_UNAVAILABLE tick, not a failed one.
+            throw new AssertionError("a tick failure");
+        }, properties(true, true, true, 10, 5), throwing, after);
+
+        List<String> lines = coordinatorLogDuring(() -> {
+            running.scheduledTick();
+            running.scheduledTick();
+            failing.scheduledTick();
+        });
+
+        assertThat(after.summaries).extracting(TickSummary::outcome).containsExactly(Outcome.RAN, Outcome.RAN);
+        assertThat(after.failures).isEqualTo(1);
+        assertThat(lines).filteredOn(line -> line.startsWith("Follow-up tick observer failed")).containsExactly(
+                "Follow-up tick observer failed; exceptionClass=java.lang.IllegalStateException",
+                "Follow-up tick observer failed; exceptionClass=java.lang.IllegalStateException",
+                "Follow-up tick observer failed; exceptionClass=java.lang.AssertionError");
+    }
+
+    @Test
+    void aVirtualMachineErrorInAnObserverIsNotSwallowed() {
+        tenants(1);
+        FollowUpTickObserver exhausted = new FollowUpTickObserver() {
+            @Override
+            public void onTick(TickSummary summary) {
+                throw new OutOfMemoryError();
+            }
+
+            @Override
+            public void onTickFailed() {
+            }
+        };
+
+        FollowUpSchedulingCoordinator coordinator = observed(tenants, properties(true, true, true, 10, 5), exhausted);
+
+        List<String> lines = coordinatorLogDuring(
+                () -> assertThatThrownBy(coordinator::scheduledTick).isInstanceOf(OutOfMemoryError.class));
+
+        // Nothing else tells an operator why later ticks stopped.
+        assertThat(lines).contains("Follow-up scheduler stopped by a virtual machine error in a tick observer; "
+                + "no later tick runs until restart; exceptionClass=java.lang.OutOfMemoryError");
+    }
+
+    private static List<String> coordinatorLogDuring(Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(FollowUpSchedulingCoordinator.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(events);
+        }
+        return events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    @Test
     void thePhaseFourHandlerOnlyRecordsTheCycle() {
         FollowUpWorkHandler.Lease lease = mock(FollowUpWorkHandler.Lease.class);
 
@@ -519,6 +631,27 @@ class FollowUpSchedulingCoordinatorTest {
             FollowUpWorkAdmission budget) {
         return new FollowUpSchedulingCoordinator(tenants, generator, ledger, processor, handler, admissions(budget),
                 contexts, properties, WORK, clock);
+    }
+
+    private FollowUpSchedulingCoordinator observed(FollowUpSchedulingTenants source,
+            FollowUpSchedulerProperties properties, FollowUpTickObserver... observers) {
+        return new FollowUpSchedulingCoordinator(source, generator, ledger, processor, handler, admissions(null),
+                contexts, properties, WORK, clock, List.of(observers));
+    }
+
+    private static final class RecordingObserver implements FollowUpTickObserver {
+        private final List<TickSummary> summaries = new ArrayList<>();
+        private int failures;
+
+        @Override
+        public void onTick(TickSummary summary) {
+            summaries.add(summary);
+        }
+
+        @Override
+        public void onTickFailed() {
+            failures++;
+        }
     }
 
     private static FollowUpSchedulerProperties properties(Boolean enabled, Boolean generation, Boolean processing,

@@ -4,7 +4,7 @@
 
 Accepted. Issue: [#469](https://github.com/stevdrey/dokene/issues/469), part of epic [#457](https://github.com/stevdrey/dokene/issues/457). Delivered in two pull requests: [#471](https://github.com/stevdrey/dokene/issues/471) adds the shared state and feeds it from send results with no change for senders, and [#472](https://github.com/stevdrey/dokene/issues/472) adds the refusal and the recovery probe (§5 and §6).
 
-Amends [ADR 0023](0023-phase-3-outbound-messaging-contracts.md): the send policy of §4.3 gains a last step after the eleven it lists, and `503 PROVIDER_UNAVAILABLE` (§4.4) is also returned by that step, with `Retry-After`. Amends [ADR 0028](0028-manual-dispatch-claim-and-last-moment-send-gate.md): the health step runs after `SendPolicyGate.requireRateBudget` and before the claim is written. Both amendments take effect with #472; until then the send flow is unchanged.
+Amends [ADR 0023](0023-phase-3-outbound-messaging-contracts.md): the send policy of §4.3 gains a last step after the eleven it lists, and `503 PROVIDER_UNAVAILABLE` (§4.4) is also returned by that step, with `Retry-After`. Amends [ADR 0028](0028-manual-dispatch-claim-and-last-moment-send-gate.md): the health step runs after `SendPolicyGate.requireRateBudget` and before the claim is written. (Since issue 496 that step is `SendPolicyGate.requireSendBudget`, the admission budget of [ADR 0041](0041-shared-admission-budget.md); the order is unchanged.) Both amendments take effect with #472; until then the send flow is unchanged.
 
 ## Context
 
