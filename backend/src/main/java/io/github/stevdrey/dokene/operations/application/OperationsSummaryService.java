@@ -19,7 +19,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Not transactional on purpose: one transaction around all three reads would let one slow or failed section take the
@@ -39,9 +38,7 @@ public class OperationsSummaryService {
     private final FollowUpSchedulerProperties scheduler;
     private final OperationsProperties properties;
     private final OperationsTelemetry telemetry;
-    private final JdbcTemplate jdbc;
-    private final TransactionTemplate sectionRead;
-    private final String readTimeout;
+    private final BoundedReadTransaction sectionRead;
 
     public OperationsSummaryService(TenantContextProvider contexts, OperationsSummaryLimiter limiter,
             FollowUpBacklogReader backlog, SchedulerRunStore runs, ProviderHealthReader providerHealth,
@@ -55,10 +52,7 @@ public class OperationsSummaryService {
         this.scheduler = Objects.requireNonNull(scheduler);
         this.properties = Objects.requireNonNull(properties);
         this.telemetry = Objects.requireNonNull(telemetry);
-        this.jdbc = Objects.requireNonNull(jdbc);
-        this.sectionRead = new TransactionTemplate(Objects.requireNonNull(transactionManager));
-        this.sectionRead.setReadOnly(true);
-        this.readTimeout = properties.summary().readTimeout().toMillis() + "ms";
+        this.sectionRead = new BoundedReadTransaction(jdbc, transactionManager, properties.summary().readTimeout());
     }
 
     /** A section is empty when its read failed or timed out: unknown is never shown as zero or healthy. */
@@ -85,10 +79,7 @@ public class OperationsSummaryService {
 
     private <T> Optional<T> read(Section section, Supplier<T> reader) {
         try {
-            T value = sectionRead.execute(status -> {
-                jdbc.queryForList("SELECT set_config('statement_timeout', ?, true)", readTimeout);
-                return reader.get();
-            });
+            T value = sectionRead.read(reader);
             telemetry.sectionRead(section, true);
             return Optional.of(value);
         } catch (RuntimeException failure) {

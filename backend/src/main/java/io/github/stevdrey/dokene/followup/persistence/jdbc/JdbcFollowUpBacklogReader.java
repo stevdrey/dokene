@@ -14,7 +14,10 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class JdbcFollowUpBacklogReader implements FollowUpBacklogReader {
-    /** The one place that defines what each backlog count means. Times compare with the statement's database clock. */
+    /**
+     * What each backlog count means. Times compare with the statement's database clock. V54's platform count function
+     * repeats these predicates in SQL without the tenant filter; a test proves the two agree, so change both together.
+     */
     static final String PENDING = "state = 'PENDING'";
     static final String DUE = "state IN ('PENDING', 'RETRY_DUE') AND available_at <= statement_timestamp()";
     static final String CLAIMED = "state = 'CLAIMED'";

@@ -57,6 +57,10 @@
   - The call budget is in memory per instance, so the real ceiling is the limit times the number of instances.
   - The run row is one row and the last writer wins, so one healthy instance hides a broken one. Platform meters (issue 503) are the place to see that.
   - A tick observer runs on the scheduler thread. Its write waits at most `read-timeout` once it holds a connection; waiting for a pool connection is bounded by the pool's own timeout.
+- The platform backlog function being used to read across tenants ([ADR 0042](../adr/0042-operational-read-model.md), issue 503). `dokene.count_follow_up_backlog` is `SECURITY DEFINER` and counts work items past RLS for the platform meters. Mitigation: it answers only a signed maintenance capability for its own task id, so a capability for another task or a tenant context gets no row; the public role cannot run it; it returns six capped totals and one age, with no tenant id and no value per tenant; no tenant route calls it, and the gauges read it at most once per refresh period per instance, in a read only transaction with a statement timeout; every meter tag comes from a closed set, proven by a scan of the registry (security invariant 49). Residual risks:
+  - Whoever can read the meters learns platform totals. There is no export path yet; a scrape endpoint or a push is its own security decision and must restrict who reads them.
+  - On a platform with one active tenant the totals are that tenant's numbers. They are counts and an age only, never an identifier or content.
+  - A runtime role session that holds the capability signing secret can call the function directly. That is the same trust the other maintenance functions place in the application.
 
 ## Trust boundaries
 

@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.stevdrey.dokene.followup.application.FollowUpSchedulerProperties;
+import io.github.stevdrey.dokene.operations.application.OperationsProperties.Metrics;
 import io.github.stevdrey.dokene.operations.application.OperationsProperties.Summary;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -18,17 +19,20 @@ class OperationsPropertiesTest {
 
     @Test
     void missingValuesTakeTheDefaults() {
-        OperationsProperties properties = new OperationsProperties(null, null);
+        OperationsProperties properties = new OperationsProperties(null, null, null);
 
         assertThat(properties.lastRunStaleAfter()).isEqualTo(Duration.ofMinutes(5));
         assertThat(properties.summary()).isEqualTo(new Summary(1000, Duration.ofSeconds(2), 30, 600));
+        assertThat(properties.metrics()).isEqualTo(new Metrics(Duration.ofSeconds(60), 100_000));
     }
 
     @Test
     void theBoundsThemselvesAreAccepted() {
         assertThatCode(() -> new Summary(1, Duration.ofMillis(100), 1, 1)).doesNotThrowAnyException();
         assertThatCode(() -> new Summary(10_000, Duration.ofSeconds(10), 600, 600)).doesNotThrowAnyException();
-        assertThatCode(() -> new OperationsProperties(null, Duration.ofHours(24))).doesNotThrowAnyException();
+        assertThatCode(() -> new OperationsProperties(null, Duration.ofHours(24), null)).doesNotThrowAnyException();
+        assertThatCode(() -> new Metrics(Duration.ofSeconds(10), 1)).doesNotThrowAnyException();
+        assertThatCode(() -> new Metrics(Duration.ofMinutes(10), 100_000)).doesNotThrowAnyException();
     }
 
     @ParameterizedTest(name = "countCap={0}, readTimeout={1}, actorCalls={2}, tenantCalls={3} names {4}")
@@ -47,17 +51,29 @@ class OperationsPropertiesTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(setting);
     }
 
+    @ParameterizedTest(name = "refresh={0}, countCap={1} names {2}")
+    @CsvSource({
+        "PT9.999S,  100000, metrics.refresh",
+        "PT10M0.001S, 100000, metrics.refresh",
+        "PT60S,     0,      metrics.count-cap",
+        "PT60S,     100001, metrics.count-cap"
+    })
+    void aMetricsValueOutsideItsRangeIsRefused(Duration refresh, int countCap, String setting) {
+        assertThatThrownBy(() -> new Metrics(refresh, countCap))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(setting);
+    }
+
     @ParameterizedTest
     @CsvSource({"PT0S", "PT-1S", "PT24H0.001S"})
     void aStaleThresholdOutsideItsRangeIsRefused(Duration staleAfter) {
-        assertThatThrownBy(() -> new OperationsProperties(null, staleAfter))
+        assertThatThrownBy(() -> new OperationsProperties(null, staleAfter, null))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("last-run-stale-after");
     }
 
     @Test
     void theReadTimeoutMustBeShorterThanTheDatasourceStatementTimeout() {
         OperationsProperties properties = new OperationsProperties(
-                new Summary(null, Duration.ofSeconds(5), null, null), null);
+                new Summary(null, Duration.ofSeconds(5), null, null), null, null);
 
         assertThatThrownBy(() -> new OperationsSettingsValidator(properties, scheduler(false), Duration.ofSeconds(5)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("read-timeout");
@@ -68,8 +84,8 @@ class OperationsPropertiesTest {
     @Test
     void theStaleThresholdMustOutlastAHealthyGapBetweenTicksWhereTheSchedulerRuns() {
         // Interval 1 minute plus twice the 30 second tick deadline: a healthy gap is up to 2 minutes.
-        OperationsProperties atTheGap = new OperationsProperties(null, Duration.ofMinutes(2));
-        OperationsProperties pastTheGap = new OperationsProperties(null, Duration.ofMinutes(2).plusMillis(1));
+        OperationsProperties atTheGap = new OperationsProperties(null, Duration.ofMinutes(2), null);
+        OperationsProperties pastTheGap = new OperationsProperties(null, Duration.ofMinutes(2).plusMillis(1), null);
 
         assertThatThrownBy(() -> new OperationsSettingsValidator(atTheGap, scheduler(true), DATASOURCE_TIMEOUT))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("last-run-stale-after");
@@ -79,7 +95,7 @@ class OperationsPropertiesTest {
 
     @Test
     void aShortStaleThresholdIsAcceptedWhereTheSchedulerIsOff() {
-        OperationsProperties shortThreshold = new OperationsProperties(null, Duration.ofSeconds(1));
+        OperationsProperties shortThreshold = new OperationsProperties(null, Duration.ofSeconds(1), null);
 
         assertThatCode(() -> new OperationsSettingsValidator(shortThreshold, scheduler(false), DATASOURCE_TIMEOUT))
                 .doesNotThrowAnyException();
