@@ -33,6 +33,11 @@ public class JdbcSchedulerRunStore implements SchedulerRunStore {
             FROM dokene.scheduler_runs
             WHERE scheduler = ?
             """;
+    private static final String SINCE_LAST_RAN = """
+            SELECT floor(extract(epoch FROM statement_timestamp() - last_ran_at))::bigint AS ran_seconds_ago
+            FROM dokene.scheduler_runs
+            WHERE scheduler = ?
+            """;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate ownTransaction;
@@ -69,6 +74,14 @@ public class JdbcSchedulerRunStore implements SchedulerRunStore {
             Optional<Duration> sinceRecorded = row.wasNull() ? Optional.empty()
                     : Optional.of(Duration.ofMillis(recordedMillisAgo));
             return new SchedulerRun(Optional.ofNullable(outcome).map(RunOutcome::valueOf), sinceRecorded);
+        }, SCHEDULER);
+    }
+
+    @Override
+    public Optional<Duration> sinceLastRan() {
+        return jdbc.queryForObject(SINCE_LAST_RAN, (row, index) -> {
+            long ranSecondsAgo = row.getLong("ran_seconds_ago");
+            return row.wasNull() ? Optional.<Duration>empty() : Optional.of(Duration.ofSeconds(ranSecondsAgo));
         }, SCHEDULER);
     }
 }

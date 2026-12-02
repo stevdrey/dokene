@@ -37,6 +37,19 @@ Three things make this more than a few queries. The scheduler and the provider h
 12. **Validated settings.** `dokene.operations` is bound and range checked at startup. A second startup check refuses a `read-timeout` that is not shorter than `dokene.datasource.statement-timeout`, and, on an instance where the scheduler is active, a `last-run-stale-after` that is not greater than the scheduler `interval` plus twice `max-tick-duration` (a tick can overrun its deadline by the tenant in progress).
 13. **The platform view is meters only.** There is no platform role, no platform route and no exposed actuator endpoint. Slice B adds tick meters and capped platform backlog gauges.
 
+## Platform backlog function
+
+Added with the platform meters (issue [#503](https://github.com/stevdrey/dokene/issues/503)).
+
+1. **One privileged read.** V54 adds `dokene.count_follow_up_backlog(capability_payload, capability_signature, max_count)`, a `SECURITY DEFINER` function, so it can count past row level security. It is the only path by which the module reads work items of more than one tenant. The public role has no right to run it; the runtime role does.
+2. **Its own capability.** It returns no row unless it is given a signed maintenance capability for task `00000000-0000-0000-0000-000000000005` (`MaintenanceTask.OPERATIONS_BACKLOG`). A capability for another task, a tenant context, a bad signature or a `max_count` below 1 gets no row. `JdbcFollowUpPlatformBacklogReader` treats no row as a failed read, never as a backlog of zero.
+3. **Totals and one age only.** The answer is one row: `pending`, `due`, `claimed`, `expired_claims`, `retry_due`, `exhausted` and `oldest_due_seconds`. There is no tenant id and no value per tenant. The six totals use the predicates of decision 3 without the tenant filter, and a test proves the totals equal the sum of what each tenant is shown.
+4. **Bounded cost.** Each total stops counting at `LEAST(max_count, 100000)` rows; `max_count` comes from `dokene.operations.metrics.count-cap`. The oldest due age is the smallest of one probe of `ix_follow_up_work_items_available` per `ACTIVE` tenant, so its cost follows the number of tenants and not the number of rows.
+5. **Gauges read lazily and rarely.** `dokene.followup.backlog.items` (by `state`), `dokene.followup.backlog.oldest.due.age` and `dokene.followup.scheduler.last.ran.age` are bound by `OperationsPlatformGauges`. A source is read only when something reads the registry, at most once per `dokene.operations.metrics.refresh` per instance, in a read only transaction whose first statement sets `statement_timeout` to `read-timeout`, with no tenant context. After a failed read the last value stands for one more period, then the gauge has no value (NaN) until a read works. Each failed read increments `dokene.operations.metrics.read.failures` by `source` (`BACKLOG` or `RUN`).
+6. **Tick meters.** `OperationsTelemetry` is a second tick observer. Every scheduled tick increments `dokene.followup.scheduler.ticks` by `outcome` (a tick that threw counts as `FAILED`), `dokene.followup.scheduler.ticks.cut.short`, `dokene.followup.scheduler.tick.items` by `kind` and `dokene.followup.scheduler.tick.tenants` by `result`, by the counts of the tick summary. It catches its own failures, as decision 6 requires.
+7. **Closed tags.** Every meter of the module carries only tag keys and values from closed sets. A test scans the whole registry for meters named `dokene.operations.*` or `dokene.followup.*` and fails on any other name, key or value. No meter carries a tenant id, a worker id or free text.
+8. **No tenant sees these numbers.** The tenant route never runs the function and never reads the gauges. The last ran age is a run time, which decision 8 withholds from tenants; it exists as a meter only.
+
 ## Consequences
 
 - The dashboard (B4) gets one call with closed values and can show unknown, stale and failed states without rules of its own. It cannot show "last ran 4 minutes ago", because the tenant response carries the state only.
@@ -47,10 +60,12 @@ Three things make this more than a few queries. The scheduler and the provider h
 - On an instance whose scheduler is on, a platform where nobody runs the scheduler reads `NEVER_RAN` or `STALE`, not `DISABLED`.
 - The coordinator has one more collaborator. Its ten argument constructor stays, for callers that observe nothing.
 - V53 is additive. Rolling back to a release without the module leaves the row unused.
+- V54 is additive too. It is one more `SECURITY DEFINER` function to keep reviewed, with a task id of its own.
+- The platform meters are only useful once a scrape or push path exists, which this decision does not build. Until then nothing reads the registry, so the platform count never runs.
+- The platform count runs at most once per refresh per instance. The totals are capped scans and the age is one index probe per active tenant, so its cost grows with the number of tenants.
 
 ## Out of scope
 
-- The platform meters and the platform count function (issue [#503](https://github.com/stevdrey/dokene/issues/503)).
 - A metrics export path (a scrape endpoint or a push), which is its own security decision.
 - A platform identity or a platform diagnostics route.
 - The tenant send pause and the admission decisions counter of [ADR 0041](0041-shared-admission-budget.md). Neither is in the HTTP read model; the counter stays a meter.

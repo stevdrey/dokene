@@ -7,13 +7,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** Read once at startup, so a change needs a restart of every instance. */
 @ConfigurationProperties(prefix = "dokene.operations")
-public record OperationsProperties(Summary summary, Duration lastRunStaleAfter) {
+public record OperationsProperties(Summary summary, Duration lastRunStaleAfter, Metrics metrics) {
     public static final Duration DEFAULT_LAST_RUN_STALE_AFTER = Duration.ofMinutes(5);
     public static final Duration MAX_LAST_RUN_STALE_AFTER = Duration.ofHours(24);
 
     public OperationsProperties {
         summary = summary == null ? new Summary(null, null, null, null) : summary;
         lastRunStaleAfter = lastRunStaleAfter == null ? DEFAULT_LAST_RUN_STALE_AFTER : lastRunStaleAfter;
+        metrics = metrics == null ? new Metrics(null, null) : metrics;
         if (lastRunStaleAfter.isNegative() || lastRunStaleAfter.isZero()
                 || lastRunStaleAfter.compareTo(MAX_LAST_RUN_STALE_AFTER) > 0) {
             throw new IllegalArgumentException(
@@ -45,6 +46,21 @@ public record OperationsProperties(Summary summary, Duration lastRunStaleAfter) 
                 throw new IllegalArgumentException("dokene.operations.summary.tenant-calls-per-minute must be at "
                         + "least dokene.operations.summary.actor-calls-per-minute");
             }
+        }
+    }
+
+    /** The platform gauges (issue 503): how often they may read their source, and the ceiling of each total. */
+    public record Metrics(Duration refresh, Integer countCap) {
+        public static final Duration DEFAULT_REFRESH = Duration.ofSeconds(60);
+        public static final int DEFAULT_COUNT_CAP = 100_000;
+
+        public Metrics {
+            refresh = refresh == null ? DEFAULT_REFRESH : refresh;
+            countCap = countCap == null ? DEFAULT_COUNT_CAP : countCap;
+            if (refresh.compareTo(Duration.ofSeconds(10)) < 0 || refresh.compareTo(Duration.ofMinutes(10)) > 0) {
+                throw new IllegalArgumentException("dokene.operations.metrics.refresh must be between 10s and 10m");
+            }
+            requireBetween(countCap, 1, 100_000, "dokene.operations.metrics.count-cap");
         }
     }
 

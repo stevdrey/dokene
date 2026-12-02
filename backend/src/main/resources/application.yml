@@ -189,6 +189,12 @@ dokene:
     # A last recorded tick older than this reads as STALE (at most 24h). Where the scheduler is active it must be
     # greater than dokene.follow-up.scheduler.interval plus twice max-tick-duration, or startup fails.
     last-run-stale-after: ${DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER:5m}
+    metrics:
+      # Platform gauges (backlog totals, oldest due age, last ran age). They hold no tenant value and are read only
+      # when something reads the meter registry. Each source is read at most once per refresh (10s to 10m).
+      refresh: ${DOKENE_OPERATIONS_METRICS_REFRESH:60s}
+      # Ceiling of each platform backlog total (1 to 100000).
+      count-cap: ${DOKENE_OPERATIONS_METRICS_COUNT_CAP:100000}
   follow-up:
     scheduler:
       # Recurring candidate generation and work processing (issue 463, ADR 0040). Off by default; read once at startup,

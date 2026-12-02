@@ -32,4 +32,10 @@ public interface SchedulerRunStore {
 
     /** Reads the row, joining the caller's transaction. */
     SchedulerRun read();
+
+    /**
+     * Time since a tick last ran, in whole seconds from the database clock, joining the caller's transaction. Empty
+     * until the first tick that ran. For the platform meters only: no tenant is shown this value.
+     */
+    Optional<Duration> sinceLastRan();
 }
