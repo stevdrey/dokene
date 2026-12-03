@@ -75,7 +75,7 @@ class GraphApiReachabilityProbe implements ProviderReachabilityProbe {
         }
     }
 
-    /** The one GET. Its body is read within the shared bounds and dropped. */
+    /** The one GET. A 200 body is read within the shared bounds and dropped; any other body is discarded unread. */
     private ProviderProbeResult exchange(URI uri, char[] token, long deadline) {
         Reply reply;
         try {

@@ -145,9 +145,16 @@ final class GraphApiHttp {
         }
     }
 
-    /** Closes the body without reading it, which cancels the exchange. */
-    private byte[] discard(HttpResponse<InputStream> response) throws IOException {
-        response.body().close();
+    /**
+     * Closes the body without reading it, which cancels the exchange; a close failure is ignored because the status
+     * already arrived.
+     */
+    private byte[] discard(HttpResponse<InputStream> response) {
+        try {
+            response.body().close();
+        } catch (IOException closeFailed) {
+            // The status is the answer; failing to cancel the unread body says nothing more about it.
+        }
         return null;
     }
 
