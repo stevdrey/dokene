@@ -401,7 +401,8 @@ class ProviderHealthPolicyTest {
             "3,PT30M,2,PT30M,PT30S,PT5M,PT10S,longer than outage-window",
             "3,PT2M,2,PT15M,PT6M,PT5M,PT10S,cool-down-initial", "3,PT2M,2,PT15M,PT0S,PT5M,PT10S,cool-down-initial",
             "3,PT2M,2,PT15M,PT30S,PT61M,PT10S,cool-down-max", "3,PT2M,2,PT15M,PT30S,PT5M,PT61S,probe-lease",
-            "3,PT2M,2,PT15M,PT30S,PT5M,PT0S,probe-lease"})
+            "3,PT2M,2,PT15M,PT30S,PT5M,PT0S,probe-lease",
+            "3,PT2M,2,PT15M,PT30S,PT5M,PT10.0000005S,whole number of milliseconds"})
     void settingsOutsideTheirBoundsAreRefused(int outageThreshold, Duration outageWindow, int recoverySuccesses,
             Duration staleAfter, Duration coolDownInitial, Duration coolDownMax, Duration probeLease, String named) {
         assertThatThrownBy(() -> new ProviderHealthSettings(Mode.ENFORCE, outageThreshold, outageWindow,
