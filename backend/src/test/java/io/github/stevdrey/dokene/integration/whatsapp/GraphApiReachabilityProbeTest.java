@@ -101,10 +101,10 @@ class GraphApiReachabilityProbeTest {
         server.stop(0);
     }
 
-    /** covers: spec 0023 AC-6. */
+    /** covers: spec 0023 AC-6, with any 2xx passing as the send signal reads it (issue 478). */
     @ParameterizedTest
-    @CsvSource({"200,PASSED", "400,PASSED", "401,PASSED", "403,PASSED", "404,PASSED", "429,PASSED_THROTTLED",
-            "302,FAILED", "500,FAILED", "503,FAILED"})
+    @CsvSource({"200,PASSED", "201,PASSED", "204,PASSED", "299,PASSED", "400,PASSED", "401,PASSED", "403,PASSED",
+            "404,PASSED", "429,PASSED_THROTTLED", "302,FAILED", "500,FAILED", "503,FAILED"})
     void theStatusOfTheOneReadDecidesTheResult(int answered, ProviderProbeResult expected) {
         status = answered;
 
