@@ -9,7 +9,7 @@ import java.util.Objects;
  * {@code outageThreshold} outage signals in a row inside {@code outageWindow} trip the state to UNAVAILABLE.
  * {@code recoverySuccesses} successes in a row give HEALTHY. A HEALTHY or DEGRADED row with no signal for
  * {@code staleAfter} reads as UNKNOWN. The cool down starts at {@code coolDownInitial} and doubles up to
- * {@code coolDownMax}. {@code probeLease} is how long one probe may hold the lease.
+ * {@code coolDownMax}. {@code probeLease} is how long one probe may hold the lease, in whole milliseconds.
  */
 public record ProviderHealthSettings(Mode mode, int outageThreshold, Duration outageWindow, int recoverySuccesses,
         Duration staleAfter, Duration coolDownInitial, Duration coolDownMax, Duration probeLease) {
@@ -31,6 +31,11 @@ public record ProviderHealthSettings(Mode mode, int outageThreshold, Duration ou
         requireBetween("cool-down-max", coolDownMax, Duration.ofSeconds(1), Duration.ofHours(1));
         requireBetween("cool-down-initial", coolDownInitial, Duration.ofSeconds(1), coolDownMax);
         requireBetween("probe-lease", probeLease, Duration.ofMillis(1), Duration.ofMinutes(1));
+        if (probeLease.getNano() % 1_000_000 != 0) {
+            // The lease end is the probe's token and is read back from a microsecond timestamptz column. A finer
+            // value would be rounded there, never match its token again, and so discard every probe result.
+            throw new IllegalArgumentException("Provider health probe-lease must be a whole number of milliseconds");
+        }
     }
 
     private static void requireBetween(String name, int value, int min, int max) {

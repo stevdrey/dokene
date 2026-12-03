@@ -1,5 +1,5 @@
 // ABOUTME: Binds dokene.messaging.provider-health the way Spring Boot does (ADR 0038): the defaults, both modes, and
-// ABOUTME: the refusal of an unknown mode or a value outside its bounds, which is what stops startup.
+// ABOUTME: the refusal of an unknown mode, a value outside its bounds or a sub-millisecond lease, which stops startup.
 package io.github.stevdrey.dokene.messaging.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +43,23 @@ class ProviderHealthPropertiesTest {
             "cool-down-initial,10m", "cool-down-max,2h", "probe-lease,2m"})
     void aValueOutsideItsBoundsFailsTheBinding(String setting, String value) {
         assertThatThrownBy(() -> bind(Map.of(PREFIX + "." + setting, value))).isInstanceOf(BindException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PT10.0000005S", "10000500us", "1500001ns"})
+    void aProbeLeaseFinerThanAMillisecondFailsTheBindingAndNamesTheSetting(String value) {
+        // Issue 477: the lease end is read back from a microsecond column, so a finer lease never matched its token.
+        assertThatThrownBy(() -> bind(Map.of(PREFIX + ".probe-lease", value)))
+                .isInstanceOf(BindException.class)
+                .rootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Provider health probe-lease must be a whole number of milliseconds");
+    }
+
+    @Test
+    void aProbeLeaseOfWholeMillisecondsBinds() {
+        assertThat(bind(Map.of(PREFIX + ".probe-lease", "1500ms")).settings().probeLease())
+                .isEqualTo(Duration.ofMillis(1500));
     }
 
     private static ProviderHealthProperties bind(Map<String, String> properties) {
