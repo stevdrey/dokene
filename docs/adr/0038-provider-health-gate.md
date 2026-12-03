@@ -40,7 +40,7 @@ A send attempted while Meta is down ends as an unknown outcome: the message stay
 - One tenant's exchanges move the state for all tenants. A tenant whose account alone gets 5xx answers can trip it, at the price of leaving `outage-threshold` of its own messages uncertain each time. The growing cool down bounds this.
 - A send whose outcome is unknown stays unknown. Nothing in this decision sends, claims again or resolves a message.
 - The dispatch deadline measures our own slowness, so a call it cuts short says nothing about the provider and gives no signal.
-- Settings outside their bounds, an unknown mode, or a `probe-lease` not longer than the Graph timeout stop the application at startup.
+- Settings outside their bounds, an unknown mode, or a `probe-lease` that is not whole milliseconds or not longer than the Graph timeout stop the application at startup.
 
 ## Out of scope
 

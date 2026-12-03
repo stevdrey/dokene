@@ -173,7 +173,7 @@ A send that an earlier policy step refuses keeps its own code and never probes. 
 | `dokene.messaging.provider-health.stale-after` | 15m | A `HEALTHY` or `DEGRADED` row with no signal for this long reads as `UNKNOWN` (1m to 24h, longer than `outage-window`). |
 | `dokene.messaging.provider-health.cool-down-initial` | 30s | First cool down after a trip; it doubles each time up to `cool-down-max`. |
 | `dokene.messaging.provider-health.cool-down-max` | 5m | Cap of the cool down (up to 1h). |
-| `dokene.messaging.provider-health.probe-lease` | 10s | How long one probe holds the lease (at most 1m, and longer than `dokene.integration.whatsapp.graph.timeout`). |
+| `dokene.messaging.provider-health.probe-lease` | 10s | How long one probe holds the lease (whole milliseconds, at most 1m, and longer than `dokene.integration.whatsapp.graph.timeout`). |
 
 A value outside its bounds stops startup. Meters: `dokene.messaging.provider.health.state` (gauge, 1 for the current state), `.signals`, `.transitions`, `.store.failures` (`operation`: `READ`, `RECORD`, `LEASE`, `RESULT`), `.decisions` (`mode`, `decision`: `ALLOW`, `REFUSE`, `PROBE`), `.refusals` (`reason`: `COOL_DOWN`, `PROBE_IN_FLIGHT`, `PROBE_FAILED`, `NO_CREDENTIAL`, `REPROBE`, `STORE_UNAVAILABLE`) and `.probes` (`result`: `PASSED`, `PASSED_THROTTLED`, `FAILED`, `NO_RESULT`), tagged only with the provider key and closed enum values.
 
