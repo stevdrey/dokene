@@ -12,6 +12,8 @@ description = 'Dokene backend'
 
 // Remove once Spring Boot manages Tomcat 11.0.25 or later.
 ext['tomcat.version'] = '11.0.25'
+// Remove once Spring Boot manages the PostgreSQL driver 42.7.15 or later (CVE-2026-134841 to CVE-2026-134848).
+ext['postgresql.version'] = '42.7.15'
 // Override Kotlin version to address CVE-2026-53914 in transitive dependencies of com.openai:openai-java
 ext['kotlin.version'] = '2.4.20'
 
