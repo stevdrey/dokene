@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# ABOUTME: Offline tests for scripts/backup-restore.sh (issue 467): refusals, the three backup files and their modes,
+# ABOUTME: the sidecar and sealed manifest fields, and that each recipient key alone decrypts the archive.
+#
+# A stub docker on PATH stands in for the stack, so no Docker and no network are needed. The real `age`, `jq`, `tar`
+# and `git` are used, with two key pairs made for this run only. The parts that need a database run in
+# `scripts/backup-restore.sh rehearse`.
+#
+# Usage: ./scripts/tests/backup-restore-test.sh
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT="$ROOT_DIR/scripts/backup-restore.sh"
+LIB="$ROOT_DIR/scripts/lib/backup-restore.sh"
+OVERRIDE="$ROOT_DIR/infra/docker/restore/compose.restore.yaml"
+WORK="$(mktemp -d)"
+trap 'rm -rf -- "$WORK"' EXIT
+
+FAILURES=0
+pass() { printf 'ok   %s\n' "$1"; }
+fail() { printf 'FAIL %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
+assert() { local name="$1"; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
+refute() { local name="$1"; shift; if "$@"; then fail "$name"; else pass "$name"; fi; }
+mode_of() { stat -c '%a' -- "$1" 2>/dev/null || stat -f '%Lp' -- "$1"; }
+mode_is() { [ "$(mode_of "$2")" = "$1" ]; }
+absent() { [ ! -e "$1" ]; }
+empty_dir() { [ -z "$(ls -A -- "$1")" ]; }
+# override_resets SERVICE: the line after the service name in the override is the port reset.
+override_resets() { awk -v s="  $1:" '$0 == s { getline; if ($0 == "    ports: !reset []") ok = 1 } END { exit !ok }' "$OVERRIDE"; }
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi; }
+
+for tool in age age-keygen jq tar git; do
+    command -v "$tool" >/dev/null 2>&1 || { printf 'FAIL %s is required by this test\n' "$tool"; exit 1; }
+done
+
+# --- a stub docker: answers the snapshot session one line per query, prints a synthetic dump, and lists a volume
+# only when STUB_VOLUME names one.
+STUB="$WORK/stub"; mkdir -p "$STUB"
+cat > "$STUB/docker" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+case "$*" in
+    "volume ls"*) [ -n "${STUB_VOLUME:-}" ] && printf '%s\n' "$STUB_VOLUME"; exit 0 ;;
+    *pg_dump*)
+        [ -n "${STUB_FAIL_DUMP:-}" ] && exit 1
+        printf 'PGDMP synthetic dump %s\n' "$*"; exit 0 ;;
+    *psql*)
+        while IFS= read -r line; do
+            case "$line" in
+                *pg_export_snapshot*) printf '00000004-0000002A-1\n' ;;
+                *query_to_xml*) printf '{"dokene.customers": 6, "dokene.tenants": 2, "dokene.tenant_context_signing_keys": 0}\n' ;;
+                *flyway_schema_history*) printf '54\n' ;;
+                *server_version*) printf '17.2\n' ;;
+                *relrowsecurity*) printf '[{"table": "dokene.customers", "forced": true, "enabled": true, "policyCount": 4}]\n' ;;
+                *aclexplode*) printf '[{"kind": "table", "column": null, "object": "dokene.customers", "privilege": "SELECT"}]\n' ;;
+                '\q') exit 0 ;;
+            esac
+        done
+        exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "$STUB/docker"
+export STUB_LOG="$WORK/docker.log"; : > "$STUB_LOG"
+
+# Two key pairs for this run only.
+age-keygen -o "$WORK/key1.txt" 2>/dev/null
+age-keygen -o "$WORK/key2.txt" 2>/dev/null
+{ age-keygen -y "$WORK/key1.txt"; age-keygen -y "$WORK/key2.txt"; } > "$WORK/recipients.txt"
+age-keygen -y "$WORK/key1.txt" > "$WORK/one-recipient.txt"
+{ printf '# the two maintainers\n\n'; cat "$WORK/recipients.txt"; } > "$WORK/commented-recipients.txt"
+{ cat "$WORK/recipients.txt"; printf 'not-a-key\n'; } > "$WORK/bad-recipients.txt"
+
+# run NAME [VAR=value...] -- ARGS...: runs the script with the stub docker, a clean set of DOKENE_BACKUP_* and
+# DOKENE_RESTORE_* values and its own TMPDIR; leaves STATUS, $WORK/NAME.out and $WORK/NAME.err.
+run() {
+    local name="$1"; shift
+    local -a vars=()
+    while [ "$1" != "--" ]; do vars+=("$1"); shift; done
+    shift
+    mkdir -p "$WORK/tmp-$name"
+    env -u DOKENE_BACKUP_DIR -u DOKENE_BACKUP_RECIPIENTS_FILE -u DOKENE_BACKUP_MIN_RECIPIENTS \
+        -u DOKENE_BACKUP_RETENTION_COUNT -u DOKENE_RESTORE_PROJECT -u DOKENE_BACKUP_TEST_HOLD_FIFO \
+        PATH="$STUB:$PATH" TMPDIR="$WORK/tmp-$name" "${vars[@]}" \
+        "$SCRIPT" "$@" > "$WORK/$name.out" 2> "$WORK/$name.err"
+    STATUS=$?
+}
+
+# --- static checks
+assert "the script parses" bash -n "$SCRIPT"
+assert "the library parses" bash -n "$LIB"
+for file in "$SCRIPT" "$LIB" "$OVERRIDE"; do
+    assert "${file#"$ROOT_DIR"/} starts with the two ABOUTME lines" test "$(sed -n '1,3p' "$file" | grep -c '^# ABOUTME: ')" = 2
+done
+assert "the script is executable" test -x "$SCRIPT"
+for service in postgres keycloak oidc-bridge frontend; do
+    assert "the override removes the published ports of $service" override_resets "$service"
+done
+for setting in DOKENE_FOLLOW_UP_SCHEDULER_ENABLED DOKENE_MESSAGING_OUTBOUND_ENABLED DOKENE_MESSAGING_RECOVERY_ENABLED \
+               DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_INBOX_ENABLED; do
+    assert "the override fixes $setting to false" grep -qE "^      $setting: \"false\"\$" "$OVERRIDE"
+done
+refute "the override reads nothing from the caller's environment" grep -q '\$' <(grep -v '^#' "$OVERRIDE")
+assert ".backups/ is git ignored" git -C "$ROOT_DIR" check-ignore -q .backups/x
+assert ".restore/ is git ignored" git -C "$ROOT_DIR" check-ignore -q .restore/x
+
+# --- usage
+run help -- help
+assert "help exits 0" test "$STATUS" = 0
+assert "help names every subcommand" test "$(grep -cE '^  \./scripts/backup-restore\.sh (backup|restore|teardown|rehearse)' "$WORK/help.out")" = 4
+run unknown -- frobnicate
+assert "an unknown subcommand exits 2" test "$STATUS" = 2
+run backup-option -- backup --frobnicate
+assert "an unknown backup option exits 2" test "$STATUS" = 2
+
+# --- backup refusals write nothing
+B="$WORK/refused-backups"
+run no-recipients DOKENE_BACKUP_DIR="$B" -- backup
+assert "backup without DOKENE_BACKUP_RECIPIENTS_FILE exits 2" test "$STATUS" = 2
+run missing-recipients DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/nope.txt" -- backup
+assert "backup with a missing recipients file exits 2" test "$STATUS" = 2
+run one-recipient DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/one-recipient.txt" -- backup
+assert "backup with one recipient exits 2" test "$STATUS" = 2
+assert "the refusal names both counts" grep -q 'holds 1 .* at least 2' "$WORK/one-recipient.err"
+run bad-recipients DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/bad-recipients.txt" -- backup
+assert "backup with a line that is not a public key exits 2" test "$STATUS" = 2
+run bad-minimum DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/recipients.txt" DOKENE_BACKUP_MIN_RECIPIENTS=0 -- backup
+assert "backup with a minimum of 0 exits 2" test "$STATUS" = 2
+assert "no refusal created the backup directory" absent "$B"
+refute "no refusal reached docker" grep -q . "$STUB_LOG"
+mkdir "$WORK/open-backups"; chmod 755 "$WORK/open-backups"
+run open-dir DOKENE_BACKUP_DIR="$WORK/open-backups" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/recipients.txt" -- backup
+assert "backup into a directory others can open exits 2" test "$STATUS" = 2
+assert "backup into a directory others can open writes nothing" empty_dir "$WORK/open-backups"
+
+# --- a backup: three files, private modes, exact fields
+B="$WORK/backups"
+run backup DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/commented-recipients.txt" -- backup
+assert "backup exits 0" test "$STATUS" = 0
+ID="$(cat "$WORK/backup.out")"
+assert "backup prints only the backup id" grep -qxE '[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7}' "$WORK/backup.out"
+assert "the backup id ends with the short commit" test "${ID#*-}" = "$(git -C "$ROOT_DIR" rev-parse HEAD | cut -c1-7)"
+assert "the backup directory has mode 700" mode_is 700 "$B"
+assert "the backup is exactly three files" test "$(ls -A "$B" | sort | tr '\n' ' ')" = "dokene-$ID.manifest.json dokene-$ID.ok dokene-$ID.tar.age "
+for suffix in tar.age manifest.json ok; do
+    assert "dokene-<id>.$suffix has mode 600" mode_is 600 "$B/dokene-$ID.$suffix"
+done
+assert "the .ok marker is empty" test ! -s "$B/dokene-$ID.ok"
+assert "the private temporary directory is removed" empty_dir "$WORK/tmp-backup"
+SIDECAR="$B/dokene-$ID.manifest.json"
+assert "the sidecar holds exactly the nine fields" test "$(jq -r 'keys | join(" ")' "$SIDECAR")" = \
+    "archiveBytes archiveSha256 backupId createdAt flywayVersion formatVersion gitSha postgresVersion recipientCount"
+assert "the sidecar values have the right types" jq -e '
+    .formatVersion == 1 and .flywayVersion == 54 and .postgresVersion == "17.2" and .recipientCount == 2
+    and (.createdAt | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+    and (.gitSha | test("^[0-9a-f]{40}$")) and (.archiveSha256 | test("^[0-9a-f]{64}$"))
+    and (.archiveBytes | type) == "number"' "$SIDECAR" > /dev/null
+assert "the sidecar backupId is the printed id" test "$(jq -r .backupId "$SIDECAR")" = "$ID"
+assert "archiveSha256 is the archive's checksum" test "$(jq -r .archiveSha256 "$SIDECAR")" = "$(sha_of "$B/dokene-$ID.tar.age")"
+assert "archiveBytes is the archive's size" test "$(jq -r .archiveBytes "$SIDECAR")" = "$(wc -c < "$B/dokene-$ID.tar.age" | tr -d ' ')"
+refute "the sidecar holds no table name or count" grep -qE 'dokene\.|tableRowCounts|customers|tenants' "$SIDECAR"
+refute "the archive is not readable without a key" grep -q 'PGDMP' "$B/dokene-$ID.tar.age"
+
+for key in key1 key2; do
+    mkdir "$WORK/open-$key"
+    age -d -i "$WORK/$key.txt" "$B/dokene-$ID.tar.age" 2>/dev/null | tar -xf - -C "$WORK/open-$key" 2>/dev/null
+    assert "$key alone decrypts the archive into the dump and the sealed manifest" \
+        test "$(ls -A "$WORK/open-$key" | sort | tr '\n' ' ')" = "dump.pgc sealed-manifest.json "
+done
+SEALED="$WORK/open-key1/sealed-manifest.json"
+assert "the sealed manifest holds exactly the eight fields" test "$(jq -r 'keys | join(" ")' "$SEALED")" = \
+    "backupId dumpSha256 excludedTableData flywayVersion gitSha rlsTables runtimeGrants tableRowCounts"
+assert "the sealed backupId, gitSha and flywayVersion equal the sidecar's" test \
+    "$(jq -c '[.backupId, .gitSha, .flywayVersion]' "$SEALED")" = "$(jq -c '[.backupId, .gitSha, .flywayVersion]' "$SIDECAR")"
+assert "dumpSha256 is the dump's checksum" test "$(jq -r .dumpSha256 "$SEALED")" = "$(sha_of "$WORK/open-key1/dump.pgc")"
+assert "the sealed manifest carries the counts, the RLS list and the grants it was given" jq -e '
+    .tableRowCounts["dokene.customers"] == 6 and .excludedTableData == ["dokene.tenant_context_signing_keys"]
+    and .rlsTables[0].policyCount == 4 and .runtimeGrants[0].privilege == "SELECT"' "$SEALED" > /dev/null
+assert "the dump is taken in custom format from the exported snapshot, without signing key rows" grep -qE \
+    'pg_dump .*--format=custom --snapshot=.* --exclude-table-data=.* sh dokene\.tenant_context_signing_keys 00000004-0000002A-1$' "$STUB_LOG"
+refute "no key or recipient reaches a docker argument" grep -qE 'age1|AGE-SECRET-KEY' "$STUB_LOG"
+
+# --- one recipient is accepted only when the minimum says so
+run min-one DOKENE_BACKUP_DIR="$WORK/backups-one" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/one-recipient.txt" DOKENE_BACKUP_MIN_RECIPIENTS=1 -- backup
+assert "one recipient is accepted with a minimum of 1" test "$STATUS" = 0
+assert "recipientCount is 1" test "$(jq -r .recipientCount "$WORK/backups-one/dokene-$(cat "$WORK/min-one.out").manifest.json")" = 1
+
+# --- a failed dump leaves no file and no marker
+run failed-dump DOKENE_BACKUP_DIR="$WORK/backups-failed" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/recipients.txt" STUB_FAIL_DUMP=1 -- backup
+refute "a failed dump does not exit 0" test "$STATUS" = 0
+assert "a failed dump leaves no backup file and no directory" absent "$WORK/backups-failed"
+assert "a failed dump prints no backup id" test ! -s "$WORK/failed-dump.out"
+assert "a failed dump removes the private temporary directory" empty_dir "$WORK/tmp-failed-dump"
+
+# --- an existing backup id is not overwritten
+ID_FILES="$(ls -A "$B" | wc -l | tr -d ' ')"
+mkdir "$WORK/clock"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${ID%%-*}" > "$WORK/clock/date"; chmod +x "$WORK/clock/date"
+run same-id PATH="$WORK/clock:$STUB:$PATH" DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/recipients.txt" -- backup
+assert "a backup id that already exists exits 2" test "$STATUS" = 2
+assert "a backup id that already exists leaves the files as they were" test "$(ls -A "$B" | wc -l | tr -d ' ')" = "$ID_FILES"
+
+# --- restore refusals
+run restore-no-backup -- restore --identity "$WORK/key1.txt"
+assert "restore without --backup exits 2" test "$STATUS" = 2
+run restore-no-identity -- restore --backup "$ID"
+assert "restore without --identity exits 2" test "$STATUS" = 2
+run restore-bad-id -- restore --backup "../$ID" --identity "$WORK/key1.txt"
+assert "restore with a malformed backup id exits 2" test "$STATUS" = 2
+run restore-missing-identity -- restore --backup "$ID" --identity "$WORK/nope.txt"
+assert "restore with a missing identity file exits 2" test "$STATUS" = 2
+run restore-bad-project DOKENE_RESTORE_PROJECT=dokene -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore into a project not ending in -restore exits 2" test "$STATUS" = 2
+: > "$STUB_LOG"
+run restore-existing DOKENE_BACKUP_DIR="$B" DOKENE_RESTORE_PROJECT=dokene-unit-restore STUB_VOLUME=dokene-unit-restore_dokene-postgres \
+    -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore into a project that has a database volume exits 4" test "$STATUS" = 4
+assert "the existing volume refusal creates no restore state" absent "$ROOT_DIR/.restore/dokene-unit-restore"
+refute "the existing volume refusal starts nothing" grep -q 'compose' "$STUB_LOG"
+
+# --- teardown refusals
+: > "$STUB_LOG"
+run teardown-dev -- teardown --project dokene
+assert "teardown of a project not ending in -restore exits 2" test "$STATUS" = 2
+run teardown-env DOKENE_RESTORE_PROJECT=dokene -- teardown
+assert "teardown with DOKENE_RESTORE_PROJECT not ending in -restore exits 2" test "$STATUS" = 2
+run teardown-odd -- teardown --project 'x;y-restore'
+assert "teardown of a project name with odd characters exits 2" test "$STATUS" = 2
+refute "no refused teardown reached docker" grep -q . "$STUB_LOG"
+
+if [ "$FAILURES" -gt 0 ]; then
+    printf '%d test(s) failed\n' "$FAILURES"
+    exit 1
+fi
+printf 'all tests passed\n'

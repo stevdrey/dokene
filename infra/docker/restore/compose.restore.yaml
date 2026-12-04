@@ -1,0 +1,22 @@
+# ABOUTME: Compose override for an isolated restore project, always used with compose.yaml by scripts/backup-restore.sh.
+# ABOUTME: Removes every published host port and fixes the scheduler and messaging switches to off (issue 467).
+#
+# Compose merges port lists, so a plain empty list would keep the ports of compose.yaml; `!reset` (Compose 2.24 or
+# newer) removes them. The four backend values are literals on purpose: nothing here is read from the caller's
+# environment, so a restored database can never run with the scheduler, outbound sending, dispatch recovery or the
+# webhook inbox on.
+services:
+  postgres:
+    ports: !reset []
+  keycloak:
+    ports: !reset []
+  oidc-bridge:
+    ports: !reset []
+  frontend:
+    ports: !reset []
+  backend:
+    environment:
+      DOKENE_FOLLOW_UP_SCHEDULER_ENABLED: "false"
+      DOKENE_MESSAGING_OUTBOUND_ENABLED: "false"
+      DOKENE_MESSAGING_RECOVERY_ENABLED: "false"
+      DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_INBOX_ENABLED: "false"
