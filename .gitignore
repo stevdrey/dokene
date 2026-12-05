@@ -42,3 +42,7 @@ frontend/pnpm-lock.yaml
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Backups and restore state written by scripts/backup-restore.sh (issue 467): archives, generated env and secret files.
+.backups/
+.restore/
