@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import javax.net.ssl.SSLHandshakeException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -33,12 +34,23 @@ final class GraphApiHttp {
     private final GraphApiProperties properties;
     private final HttpClient http;
 
+    @Autowired
     GraphApiHttp(GraphApiProperties properties) {
+        this(properties, client(properties));
+    }
+
+    /** Test seam only: {@code http} must refuse redirects, as the client built from the properties does. */
+    GraphApiHttp(GraphApiProperties properties, HttpClient http) {
         this.properties = Objects.requireNonNull(properties, "Properties are required");
+        this.http = Objects.requireNonNull(http, "HTTP client is required");
+    }
+
+    private static HttpClient client(GraphApiProperties properties) {
+        Objects.requireNonNull(properties, "Properties are required");
         // Half the operation budget for connecting, so a connect that hangs fails as a connect timeout (provably not
         // sent) before the request timeout, which cannot tell whether anything was written.
         Duration half = properties.timeout().dividedBy(2);
-        this.http = HttpClient.newBuilder().connectTimeout(half.isZero() ? properties.timeout() : half)
+        return HttpClient.newBuilder().connectTimeout(half.isZero() ? properties.timeout() : half)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
@@ -145,9 +157,16 @@ final class GraphApiHttp {
         }
     }
 
-    /** Closes the body without reading it, which cancels the exchange. */
-    private byte[] discard(HttpResponse<InputStream> response) throws IOException {
-        response.body().close();
+    /**
+     * Closes the body without reading it, which cancels the exchange; a close failure is ignored because the status
+     * already arrived.
+     */
+    private byte[] discard(HttpResponse<InputStream> response) {
+        try {
+            response.body().close();
+        } catch (IOException closeFailed) {
+            // The status is the answer; failing to cancel the unread body says nothing more about it.
+        }
         return null;
     }
 

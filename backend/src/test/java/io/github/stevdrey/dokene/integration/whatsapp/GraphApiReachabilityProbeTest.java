@@ -28,6 +28,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -101,10 +102,10 @@ class GraphApiReachabilityProbeTest {
         server.stop(0);
     }
 
-    /** covers: spec 0023 AC-6. */
+    /** covers: spec 0023 AC-6 as amended by ADR 0038 decision 6 (issue 478): any 2xx passes, not only 200. */
     @ParameterizedTest
-    @CsvSource({"200,PASSED", "400,PASSED", "401,PASSED", "403,PASSED", "404,PASSED", "429,PASSED_THROTTLED",
-            "302,FAILED", "500,FAILED", "503,FAILED"})
+    @CsvSource({"200,PASSED", "201,PASSED", "204,PASSED", "299,PASSED", "300,FAILED", "400,PASSED", "401,PASSED",
+            "403,PASSED", "404,PASSED", "429,PASSED_THROTTLED", "302,FAILED", "500,FAILED", "503,FAILED"})
     void theStatusOfTheOneReadDecidesTheResult(int answered, ProviderProbeResult expected) {
         status = answered;
 
@@ -113,6 +114,35 @@ class GraphApiReachabilityProbeTest {
         // One GET of the first page of the tenant's own number list, never a send and never a followed redirect.
         assertThat(requested).containsExactly("GET /v23.0/" + WABA + "/phone_numbers?fields=id&limit=100");
         assertThat(authorization.get()).isEqualTo("Bearer EAAG-secret");
+    }
+
+    /**
+     * covers: issue 478 review F01. A status that arrived is the answer even when closing its unread body fails, as a
+     * reset connection does; before the fix the close failure became a transport failure and the probe FAILED.
+     */
+    @ParameterizedTest
+    @CsvSource({"201,PASSED", "204,PASSED", "403,PASSED", "429,PASSED_THROTTLED", "302,FAILED", "503,FAILED"})
+    void aStatusThatArrivedKeepsItsResultWhenClosingTheUnreadBodyFails(int answered, ProviderProbeResult expected) {
+        status = answered;
+        CloseFailingHttpClient client = new CloseFailingHttpClient();
+
+        assertThat(probe(server.getAddress().getPort(), client).probe(tenantId, sender)).isEqualTo(expected);
+
+        assertThat(client.closeAttempts.get()).isEqualTo(1);
+        assertThat(client.bytesRead.get()).isZero();
+    }
+
+    /** covers: issue 478 review F01 control. With no status at all the failure is still the transport's. */
+    @Test
+    void aRefusedConnectionStillFailsTheProbeWhenClosingWouldFail() throws Exception {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            closedPort = socket.getLocalPort();
+        }
+        CloseFailingHttpClient client = new CloseFailingHttpClient();
+
+        assertThat(probe(closedPort, client).probe(tenantId, sender)).isEqualTo(ProviderProbeResult.FAILED);
+        assertThat(client.closeAttempts.get()).isZero();
     }
 
     @Test
@@ -230,7 +260,15 @@ class GraphApiReachabilityProbeTest {
     }
 
     private GraphApiReachabilityProbe probe(int port) {
-        return new GraphApiReachabilityProbe(integrations, secrets, contexts, new GraphApiHttp(new GraphApiProperties(
-                URI.create("http://127.0.0.1:" + port + "/v23.0"), TIMEOUT, List.of())));
+        return new GraphApiReachabilityProbe(integrations, secrets, contexts, new GraphApiHttp(properties(port)));
+    }
+
+    private GraphApiReachabilityProbe probe(int port, HttpClient client) {
+        return new GraphApiReachabilityProbe(integrations, secrets, contexts,
+                new GraphApiHttp(properties(port), client));
+    }
+
+    private static GraphApiProperties properties(int port) {
+        return new GraphApiProperties(URI.create("http://127.0.0.1:" + port + "/v23.0"), TIMEOUT, List.of());
     }
 }

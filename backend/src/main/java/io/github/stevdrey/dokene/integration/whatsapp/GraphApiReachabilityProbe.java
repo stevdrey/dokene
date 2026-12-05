@@ -23,10 +23,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
- * Any answer Meta gives with a 200 or a 4xx status shows it is there to answer, a refused credential included, so it
- * passes. A 3xx or 5xx status, a timeout or a connection failure fails it. When no request left (the integration
- * changed or may no longer send since the send policy read it, the credential did not resolve, the deadline was
- * already used up) there is no result and the health state must not change.
+ * Any answer Meta gives with a 2xx or a 4xx status shows it is there to answer, a refused credential included, so it
+ * passes. Any 2xx counts, not only 200, just as the send signal counts any 2xx as a success (ADR 0038, #478). A 3xx
+ * or 5xx status, a timeout or a connection failure fails it. When no request left (the integration changed or may
+ * no longer send since the send policy read it, the credential did not resolve, the deadline was already used up)
+ * there is no result and the health state must not change.
  */
 @Component
 class GraphApiReachabilityProbe implements ProviderReachabilityProbe {
@@ -74,7 +75,7 @@ class GraphApiReachabilityProbe implements ProviderReachabilityProbe {
         }
     }
 
-    /** The one GET. Its body is read within the shared bounds and dropped. */
+    /** The one GET. A 200 body is read within the shared bounds and dropped; any other body is discarded unread. */
     private ProviderProbeResult exchange(URI uri, char[] token, long deadline) {
         Reply reply;
         try {
@@ -91,7 +92,7 @@ class GraphApiReachabilityProbe implements ProviderReachabilityProbe {
         if (status == 429) {
             return ProviderProbeResult.PASSED_THROTTLED;
         }
-        return status == 200 || (status >= 400 && status < 500) ? ProviderProbeResult.PASSED
+        return (status >= 200 && status < 300) || (status >= 400 && status < 500) ? ProviderProbeResult.PASSED
                 : ProviderProbeResult.FAILED;
     }
 }

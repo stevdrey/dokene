@@ -88,9 +88,12 @@ class GraphApiPhoneNumberOwnershipVerifierTest {
                 new TenantMembershipId(UUID.randomUUID()), TenantRole.ADMIN));
         when(secrets.getIfAvailable()).thenReturn(resolver);
         when(resolver.resolve(any(), any())).thenAnswer(call -> new ResolvedSecret("EAAG-secret".toCharArray()));
-        verifier = new GraphApiPhoneNumberOwnershipVerifier(secrets, contexts, new GraphApiHttp(new GraphApiProperties(
-                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v23.0"),
-                Duration.ofMillis(500), List.of())));
+        verifier = new GraphApiPhoneNumberOwnershipVerifier(secrets, contexts, new GraphApiHttp(properties()));
+    }
+
+    private GraphApiProperties properties() {
+        return new GraphApiProperties(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v23.0"),
+                Duration.ofMillis(500), List.of());
     }
 
     @AfterEach
@@ -125,6 +128,29 @@ class GraphApiPhoneNumberOwnershipVerifierTest {
             status = code;
             body = "{\"error\":{\"message\":\"Unsupported get request\"}}";
             assertThat(verify()).isInstanceOf(NotProven.class);
+        }
+    }
+
+    /**
+     * covers: issue 478 review F01. A refusal that arrived stays a refusal when closing its unread body fails, so it
+     * is NotProven (it may count against the rejection budget) and never Proven; any other status stays Unavailable.
+     */
+    @Test
+    void aStatusThatArrivedKeepsItsOutcomeWhenClosingTheUnreadBodyFails() {
+        body = "{\"error\":{\"message\":\"Unsupported get request\"}}";
+        for (int code : new int[] {400, 403, 404, 401, 302, 500, 503}) {
+            status = code;
+            CloseFailingHttpClient client = new CloseFailingHttpClient();
+            GraphApiPhoneNumberOwnershipVerifier closeFailing = new GraphApiPhoneNumberOwnershipVerifier(secrets,
+                    contexts, new GraphApiHttp(properties(), client));
+
+            Outcome outcome = closeFailing.verify(new Claim(tenantId, PHONE, WABA, "wa-token"));
+
+            assertThat(outcome).as("status %d", code)
+                    .isInstanceOf(code == 400 || code == 403 || code == 404 ? NotProven.class : Unavailable.class)
+                    .isNotInstanceOf(Proven.class);
+            assertThat(client.closeAttempts.get()).as("status %d", code).isEqualTo(1);
+            assertThat(client.bytesRead.get()).as("status %d", code).isZero();
         }
     }
 

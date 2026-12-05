@@ -124,9 +124,12 @@ class GraphApiTemplateProviderGatewayTest {
         when(secrets.getIfAvailable()).thenReturn(resolver);
         when(resolver.resolve(any(), any())).thenAnswer(call -> new ResolvedSecret("EAAG-secret".toCharArray()));
         gateway = new GraphApiTemplateProviderGateway(integrations, secrets, contexts,
-                new GraphApiHttp(new GraphApiProperties(
-                        URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v23.0"),
-                        Duration.ofMillis(500), java.util.List.of())));
+                new GraphApiHttp(properties()));
+    }
+
+    private GraphApiProperties properties() {
+        return new GraphApiProperties(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v23.0"),
+                Duration.ofMillis(500), java.util.List.of());
     }
 
     @AfterEach
@@ -184,6 +187,23 @@ class GraphApiTemplateProviderGatewayTest {
         assertThat(find()).isEqualTo(new Absent(WABA));
         body = list("repeat_purchase_v2", "es_MX", "APPROVED");
         assertThat(find()).isEqualTo(new Absent(WABA));
+    }
+
+    /** covers: issue 478 review F01. A non-200 status stays Unavailable when closing its unread body fails. */
+    @Test
+    void aNon200StatusIsUnavailableWhenClosingTheUnreadBodyFails() {
+        body = "{\"error\":{\"message\":\"Unsupported get request\"}}";
+        for (int code : new int[] {204, 302, 401, 403, 404, 429, 500, 503}) {
+            status = code;
+            CloseFailingHttpClient client = new CloseFailingHttpClient();
+            GraphApiTemplateProviderGateway closeFailing = new GraphApiTemplateProviderGateway(integrations, secrets,
+                    contexts, new GraphApiHttp(properties(), client));
+
+            assertThat(find(closeFailing)).as("status %d", code)
+                    .isInstanceOf(Unavailable.class);
+            assertThat(client.closeAttempts.get()).as("status %d", code).isEqualTo(1);
+            assertThat(client.bytesRead.get()).as("status %d", code).isZero();
+        }
     }
 
     @Test
@@ -347,6 +367,10 @@ class GraphApiTemplateProviderGatewayTest {
 
     /** Looks up the stored integration's sender the way the service does, then asks the gateway. */
     private TemplateProviderGateway.Lookup find() {
+        return find(gateway);
+    }
+
+    private TemplateProviderGateway.Lookup find(GraphApiTemplateProviderGateway gateway) {
         var sender = gateway.currentSender();
         return gateway.lookup(sender.orElseGet(() -> TemplateProviderGateway.Sender.of(UUID.randomUUID(), WABA)),
                 "repeat_purchase_v1", "es_MX");
