@@ -8,6 +8,11 @@ on:
       - 'compose.yaml'
       - 'infra/docker/**'
       - 'backend/src/main/resources/db/migration/**'
+      # What the migrate job of the backup and restore rehearsal is built from.
+      - 'backend/src/main/java/io/github/stevdrey/dokene/migration/**'
+      - 'backend/src/main/java/io/github/stevdrey/dokene/tenant/persistence/jpa/TenantContextSigningKeyCallback.java'
+      - 'backend/src/main/resources/application.yml'
+      - 'backend/build.gradle'
       - '.github/workflows/scripts.yml'
   push:
     branches: [main]
@@ -17,6 +22,11 @@ on:
       - 'compose.yaml'
       - 'infra/docker/**'
       - 'backend/src/main/resources/db/migration/**'
+      # What the migrate job of the backup and restore rehearsal is built from.
+      - 'backend/src/main/java/io/github/stevdrey/dokene/migration/**'
+      - 'backend/src/main/java/io/github/stevdrey/dokene/tenant/persistence/jpa/TenantContextSigningKeyCallback.java'
+      - 'backend/src/main/resources/application.yml'
+      - 'backend/build.gradle'
       - '.github/workflows/scripts.yml'
 
 permissions:

@@ -25,7 +25,7 @@
 #   DOKENE_RESTORE_PROJECT         compose project of the restore (default dokene-restore; must end in -restore)
 #
 # Exit codes: 0 done, 1 failed, 2 configuration or usage, 3 the backup is not valid, 4 the target already has a
-# database volume, 5 a check on the restored data failed, 6 pg_restore failed.
+# database volume, 5 a check on the restored data failed, 6 the restore target did not start or pg_restore failed.
 #
 # Needs bash 4 or newer, Docker with Compose 2.27.2 or newer, age, jq, tar, git and openssl.
 # ==============================================================================
@@ -50,14 +50,18 @@ backup_dir() { printf '%s' "${DOKENE_BACKUP_DIR:-$BR_ROOT_DIR/.backups}"; }
 # ------------------------------------------------------------------------------
 
 # count_recipients FILE: prints the number of age public keys; fails on a line that is neither a key, a comment nor
-# blank, so a typo cannot silently drop a recipient.
+# blank, so a typo cannot silently drop a recipient. Returns 2 for a key listed twice: the count would say two people
+# can open the backup when one can.
 count_recipients() {
     local line count=0
+    local -A seen=()
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
             ''|'#'*) continue ;;
         esac
         [[ "$line" =~ ^age1[0-9a-z]+$ ]] || return 1
+        [ -z "${seen[$line]:-}" ] || return 2
+        seen[$line]=1
         count=$((count + 1))
     done < "$1"
     printf '%s' "$count"
@@ -77,14 +81,17 @@ cmd_backup() {
     [[ "$minimum" =~ ^[1-9][0-9]*$ ]] || br_die "$BR_EXIT_USAGE" "DOKENE_BACKUP_MIN_RECIPIENTS must be a whole number of at least 1"
     [ -n "$recipients" ] || br_die "$BR_EXIT_USAGE" "set DOKENE_BACKUP_RECIPIENTS_FILE to a file of age public keys"
     [ -f "$recipients" ] && [ -r "$recipients" ] || br_die "$BR_EXIT_USAGE" "the recipients file $recipients cannot be read"
-    count="$(count_recipients "$recipients")" \
-        || br_die "$BR_EXIT_USAGE" "the recipients file $recipients holds a line that is not an age public key"
+    count="$(count_recipients "$recipients")"
+    case $? in
+        0) ;;
+        2) br_die "$BR_EXIT_USAGE" "the recipients file $recipients lists the same key twice" ;;
+        *) br_die "$BR_EXIT_USAGE" "the recipients file $recipients holds a line that is not an age public key" ;;
+    esac
     [ "$count" -ge "$minimum" ] \
         || br_die "$BR_EXIT_USAGE" "the recipients file $recipients holds $count recipient(s); at least $minimum are required"
     br_require_tools docker age jq tar git
     if [ -e "$dir" ]; then
-        { [ -d "$dir" ] && [ "$(br_owner "$dir")" = "$(id -u)" ] && [ $(( 8#$(br_mode "$dir") & 8#077 )) -eq 0 ]; } \
-            || br_die "$BR_EXIT_USAGE" "DOKENE_BACKUP_DIR ($dir) must be a directory of your own with mode 700"
+        br_private_dir "$dir" || br_die "$BR_EXIT_USAGE" "DOKENE_BACKUP_DIR ($dir) must be a directory of your own with mode 700"
     fi
 
     local git_sha stamp backup_id created_at
@@ -135,8 +142,10 @@ cmd_backup() {
     br_snapshot_close
     [ -s "$work/dump.pgc" ] || br_die 1 "pg_dump wrote an empty dump"
 
+    local dump_sha archive_sha
+    dump_sha="$(br_sha256 "$work/dump.pgc")" || br_die 1 "could not compute the checksum of the dump"
     jq -n --arg backupId "$backup_id" --arg gitSha "$git_sha" --argjson flywayVersion "$flyway_version" \
-        --arg dumpSha256 "$(br_sha256 "$work/dump.pgc")" --arg excluded "$BR_EXCLUDED_TABLE" \
+        --arg dumpSha256 "$dump_sha" --arg excluded "$BR_EXCLUDED_TABLE" \
         --slurpfile counts "$work/table-row-counts.json" --slurpfile rls "$work/rls-tables.json" \
         --slurpfile grants "$work/runtime-grants.json" \
         '{backupId: $backupId, gitSha: $gitSha, flywayVersion: $flywayVersion, dumpSha256: $dumpSha256,
@@ -146,14 +155,19 @@ cmd_backup() {
     if [ ! -e "$dir" ]; then
         mkdir -p "$dir" && chmod 700 "$dir" || br_die 1 "could not create $dir"
     fi
+    # The id is claimed by creating the archive file, so of two backups started in the same second only one goes
+    # on, and the other stops before it owns any file to clean up.
+    ( set -o noclobber; : > "$archive" ) 2>/dev/null \
+        || br_die "$BR_EXIT_USAGE" "a backup with id $backup_id already exists in $dir"
     BR_PARTIAL_FILES=("$archive" "$sidecar" "$marker")
     # COPYFILE_DISABLE keeps macOS tar from adding its own metadata members.
     COPYFILE_DISABLE=1 tar -C "$work" -cf - dump.pgc sealed-manifest.json | age -R "$recipients" -o "$archive" \
         || br_die 1 "could not encrypt the archive"
     chmod 600 "$archive" || br_die 1 "could not set the archive mode"
+    archive_sha="$(br_sha256 "$archive")" || br_die 1 "could not compute the checksum of the archive"
     jq -n --arg backupId "$backup_id" --arg createdAt "$created_at" --arg gitSha "$git_sha" \
         --argjson flywayVersion "$flyway_version" --arg postgresVersion "$postgres_version" \
-        --argjson archiveBytes "$(br_bytes "$archive")" --arg archiveSha256 "$(br_sha256 "$archive")" \
+        --argjson archiveBytes "$(br_bytes "$archive")" --arg archiveSha256 "$archive_sha" \
         --argjson recipientCount "$count" \
         '{formatVersion: 1, backupId: $backupId, createdAt: $createdAt, gitSha: $gitSha, flywayVersion: $flywayVersion,
           postgresVersion: $postgresVersion, archiveBytes: $archiveBytes, archiveSha256: $archiveSha256,
@@ -217,6 +231,9 @@ cmd_restore() {
     br_valid_restore_project "$project" \
         || br_die "$BR_EXIT_USAGE" "DOKENE_RESTORE_PROJECT ($project) must end in -restore"
     br_require_tools docker age jq tar openssl
+    if [ -e "$dir" ]; then
+        br_private_dir "$dir" || br_die "$BR_EXIT_USAGE" "DOKENE_BACKUP_DIR ($dir) must be a directory of your own with mode 700"
+    fi
 
     # Checked before anything else touches the backup or the target (AC-7).
     br_volume_exists "$project" && br_die "$BR_EXIT_EXISTS" \
@@ -234,11 +251,15 @@ cmd_restore() {
     local archive="$dir/dokene-$backup_id.tar.age"
     { [ -f "$dir/dokene-$backup_id.ok" ] && [ -f "$dir/dokene-$backup_id.manifest.json" ] && [ -f "$archive" ]; } \
         || restore_fail "$BR_EXIT_INVALID" validate "backup $backup_id is not complete in $dir"
-    # Only the two expected members are taken out of the archive.
-    age -d -i "$identity" "$archive" 2>/dev/null | tar -xf - -C "$work" dump.pgc sealed-manifest.json 2>/dev/null \
+    # Only the two expected members are taken out of the archive. What age says is shown: it tells a wrong key from
+    # a damaged archive, and it never prints a key.
+    age -d -i "$identity" "$archive" | tar -xf - -C "$work" dump.pgc sealed-manifest.json 2>/dev/null \
         || restore_fail "$BR_EXIT_INVALID" validate "backup $backup_id does not decrypt with the given identity, or is not a backup archive"
-    jq -e '(.tableRowCounts | type) == "object"' "$work/sealed-manifest.json" >/dev/null 2>&1 \
-        || restore_fail "$BR_EXIT_INVALID" validate "the sealed manifest of backup $backup_id cannot be read"
+    jq -e '(.tableRowCounts | type) == "object" and (.tableRowCounts | length) > 0' "$work/sealed-manifest.json" >/dev/null 2>&1 \
+        || restore_fail "$BR_EXIT_INVALID" validate "the sealed manifest of backup $backup_id cannot be read or holds no table counts"
+    # The file name is not proof: an archive copied over another backup's name still carries its own sealed id.
+    jq -e --arg id "$backup_id" '.backupId == $id' "$work/sealed-manifest.json" >/dev/null 2>&1 \
+        || restore_fail "$BR_EXIT_INVALID" validate "the archive named $backup_id was sealed under another backup id"
     step_record validate PASS
 
     step_start create-target
@@ -248,11 +269,15 @@ cmd_restore() {
 
     step_start pg-restore
     # The dump is streamed on standard input: the container's /tmp is too small to hold it. Owners and grants are
-    # kept (no --no-owner, no --no-acl), since they are what make the forced policies work.
+    # kept (no --no-owner, no --no-acl), since they are what make the forced policies work. A failed COPY quotes
+    # the row it stopped at, so the messages go to a private file and never to the terminal or a captured log.
+    local restore_messages="$RESTORE_STATE/pg-restore.err"
     # shellcheck disable=SC2016 # expanded by the shell in the container
     br_compose "$project" exec -T postgres sh -c \
-        'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error' < "$work/dump.pgc" >&2 \
-        || restore_fail "$BR_EXIT_RESTORE" pg-restore "pg_restore failed in $project"
+        'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error' < "$work/dump.pgc" > "$restore_messages" 2>&1 \
+        || restore_fail "$BR_EXIT_RESTORE" pg-restore \
+            "pg_restore failed in $project; its messages are in $restore_messages, which may quote row content"
+    rm -f -- "$restore_messages"
     step_record pg-restore PASS
 
     step_start compare
@@ -260,8 +285,9 @@ cmd_restore() {
     br_sql_row_counts false | br_psql "$project" > "$work/restored-row-counts.json" \
         || restore_fail "$BR_EXIT_CHECK" compare "could not count the restored rows"
     differences="$(jq -r --slurpfile restored "$work/restored-row-counts.json" '
-        .tableRowCounts | to_entries[] | select($restored[0][.key] != .value)
-        | "\(.key): sealed \(.value), restored \($restored[0][.key] // "no such table")"' "$work/sealed-manifest.json")" \
+        .tableRowCounts as $sealed | $restored[0] as $target
+        | (($sealed | keys) + ($target | keys) | unique)[] | select($sealed[.] != $target[.])
+        | "\(.): sealed \($sealed[.] // "no such table"), restored \($target[.] // "no such table")"' "$work/sealed-manifest.json")" \
         || restore_fail "$BR_EXIT_CHECK" compare "could not compare the row counts"
     if [ -n "$differences" ]; then
         br_log "$differences"
@@ -288,7 +314,12 @@ cmd_teardown() {
     br_valid_restore_project "$project" \
         || br_die "$BR_EXIT_USAGE" "teardown only removes a project whose name ends in -restore, not $project"
     br_require_tools docker openssl
-    br_teardown_project "$project" >&2 || br_die 1 "could not remove the project $project"
+    br_teardown_project "$project" >&2
+    case $? in
+        0) ;;
+        2) br_die "$BR_EXIT_USAGE" "the database volume of $project was not made by this script (it has no $BR_RESTORE_LABEL label); nothing was removed" ;;
+        *) br_die 1 "could not remove the project $project" ;;
+    esac
     br_log "removed the project $project and its restore state"
 }
 
@@ -315,6 +346,21 @@ rh_self() {
     RH_STATUS=$?
 }
 rh_status_is() { [ "$RH_STATUS" = "$1" ] || { tail -n 15 "$RH_DIR/$2.err" >&2; return 1; }; }
+# rh_restore_passed NAME: like rh_status_is 0, and shows what pg_restore said, which restore keeps in a private file.
+# Only the rehearsal may print it: its rows are synthetic.
+rh_restore_passed() {
+    rh_status_is 0 "$1" && return 0
+    [ -f "$BR_STATE_ROOT/$DOKENE_RESTORE_PROJECT/pg-restore.err" ] \
+        && tail -n 15 "$BR_STATE_ROOT/$DOKENE_RESTORE_PROJECT/pg-restore.err" >&2
+    return 1
+}
+# rh_start_postgres PROJECT: starts the database and, when it does not come up, prints its log before the cleanup
+# removes the container and the log with it.
+rh_start_postgres() {
+    br_compose "$1" up -d --wait postgres >&2 && br_wait_postgres "$1" && return 0
+    br_compose "$1" logs --no-color --tail 50 postgres >&2
+    return 1
+}
 rh_count() { printf '%s\n' "SELECT count(*) FROM $2;" | br_psql "$1"; }
 rh_mode_is() { [ "$(br_mode "$2")" = "$1" ]; }
 rh_empty_dir() { [ -z "$(ls -A -- "$1")" ]; }
@@ -359,8 +405,7 @@ cmd_rehearse() {
     rh_must "source: state generated" br_new_state "$source_project"
     rh_check "source: env file has mode 600 in a mode 700 directory" test \
         "$(br_mode "$BR_STATE_ROOT/$source_project") $(br_mode "$BR_STATE_ROOT/$source_project/restore.env")" = "700 600"
-    br_compose "$source_project" up -d --wait postgres >&2
-    rh_must "source: postgres is up" br_wait_postgres "$source_project"
+    rh_must "source: postgres is up" rh_start_postgres "$source_project"
     rh_must "source: the migrate job passed" rh_migrate "$source_project"
     br_psql "$source_project" < "$fixture" > /dev/null
     rh_must "source: the fixture loaded" test "$?" = 0
@@ -425,7 +470,7 @@ cmd_rehearse() {
 
     # --- restore into the isolated project (AC-6, AC-8)
     rh_self restore restore --backup "$backup_id" --identity "$RH_DIR/key1.txt"
-    rh_must "restore: exits 0" rh_status_is 0 restore
+    rh_must "restore: exits 0" rh_restore_passed restore
     local target_state="$BR_STATE_ROOT/$target_project"
     rh_check "restore: the result is PASSED for this backup" jq -e --arg id "$backup_id" --arg p "$target_project" \
         '.status == "PASSED" and .backupId == $id and .project == $p and .failedStep == null
@@ -435,6 +480,10 @@ cmd_rehearse() {
         "$(br_mode "$target_state") $(br_mode "$target_state/restore.env") $(br_mode "$target_state/restore-result.json") $(br_mode "$target_state/secrets/DOKENE_DB_MIGRATION_PASSWORD") $(br_mode "$target_state/secrets/DOKENE_TENANT_CONTEXT_SIGNING_KEY")" \
         = "700 600 600 444 444"
     rh_check "restore: the target has its own volume" br_volume_exists "$target_project"
+    rh_check "restore: the target volume carries the restore label" test -n \
+        "$(br_volume_list "$target_project" --filter "label=$BR_RESTORE_LABEL")"
+    rh_check "restore: the target network is closed to the outside" test \
+        "$(docker network inspect --format '{{.Internal}}' "${target_project}_default")" = true
     rh_refute "restore: the target publishes no host port" grep -q -- '->' \
         <(docker ps -a --filter "label=com.docker.compose.project=$target_project" --format '{{.Ports}}')
     rh_check "restore: the target holds the snapshot's customers, not the later row" test \
@@ -458,6 +507,16 @@ cmd_rehearse() {
     rh_check "teardown: the target state directory is gone" test ! -e "$target_state"
     rh_check "teardown: the source project is untouched" test "$(rh_count "$source_project" dokene.tenants)" = 2
 
+    # --- a volume this script did not make is not removed, whatever the project is called
+    local foreign_project=dokene-foreign-restore
+    docker volume create "${foreign_project}_dokene-postgres" > /dev/null
+    rh_check "teardown: a volume without the restore label was prepared" br_volume_exists "$foreign_project"
+    rh_self teardown-foreign teardown --project "$foreign_project"
+    rh_check "teardown: a volume without the restore label exits 2" rh_status_is 2 teardown-foreign
+    rh_check "teardown: a volume without the restore label is still there" br_volume_exists "$foreign_project"
+    docker volume rm "${foreign_project}_dokene-postgres" > /dev/null
+    rh_refute "teardown: the prepared volume is removed again" br_volume_exists "$foreign_project"
+
     # --- a wrong identity fails validation and creates no target
     age-keygen -o "$RH_DIR/stranger.txt" 2>/dev/null
     rh_self restore-stranger restore --backup "$backup_id" --identity "$RH_DIR/stranger.txt"
@@ -468,11 +527,14 @@ cmd_rehearse() {
 
     # --- a sealed manifest whose counts do not match the dump fails the comparison (AC-8)
     local forged_id="19700101T000000Z-${backup_id#*-}"
-    jq '.tableRowCounts["dokene.customers"] += 1' "$RH_DIR/opened/sealed-manifest.json" > "$RH_DIR/opened/forged.json" \
+    local forged_archive="$DOKENE_BACKUP_DIR/dokene-$forged_id.tar.age"
+    jq --arg id "$forged_id" '.backupId = $id | .tableRowCounts["dokene.customers"] += 1' \
+            "$RH_DIR/opened/sealed-manifest.json" > "$RH_DIR/opened/forged.json" \
         && mv "$RH_DIR/opened/forged.json" "$RH_DIR/opened/sealed-manifest.json" \
         && COPYFILE_DISABLE=1 tar -C "$RH_DIR/opened" -cf - dump.pgc sealed-manifest.json \
-            | age -R "$DOKENE_BACKUP_RECIPIENTS_FILE" -o "$DOKENE_BACKUP_DIR/dokene-$forged_id.tar.age" \
-        && jq --arg id "$forged_id" '.backupId = $id' "$DOKENE_BACKUP_DIR/dokene-$backup_id.manifest.json" \
+            | age -R "$DOKENE_BACKUP_RECIPIENTS_FILE" -o "$forged_archive" \
+        && jq --arg id "$forged_id" --arg sha "$(br_sha256 "$forged_archive")" --argjson bytes "$(br_bytes "$forged_archive")" \
+            '.backupId = $id | .archiveSha256 = $sha | .archiveBytes = $bytes' "$DOKENE_BACKUP_DIR/dokene-$backup_id.manifest.json" \
             > "$DOKENE_BACKUP_DIR/dokene-$forged_id.manifest.json" \
         && : > "$DOKENE_BACKUP_DIR/dokene-$forged_id.ok"
     rh_must "mismatch: a backup with one wrong count was prepared" test "$?" = 0

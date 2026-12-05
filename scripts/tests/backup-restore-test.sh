@@ -14,7 +14,11 @@ SCRIPT="$ROOT_DIR/scripts/backup-restore.sh"
 LIB="$ROOT_DIR/scripts/lib/backup-restore.sh"
 OVERRIDE="$ROOT_DIR/infra/docker/restore/compose.restore.yaml"
 WORK="$(mktemp -d)"
-trap 'rm -rf -- "$WORK"' EXIT
+WORKFLOW="$ROOT_DIR/.github/workflows/scripts.yml"
+UNIT_PROJECT=dokene-unit-restore
+UNIT_STATE="$ROOT_DIR/.restore/$UNIT_PROJECT"
+RESTORE_ROOT_EXISTED=""; [ -e "$ROOT_DIR/.restore" ] && RESTORE_ROOT_EXISTED=1
+trap 'rm -rf -- "$WORK" "$UNIT_STATE"; rmdir "$ROOT_DIR/.restore" 2>/dev/null' EXIT
 
 FAILURES=0
 pass() { printf 'ok   %s\n' "$1"; }
@@ -24,6 +28,7 @@ refute() { local name="$1"; shift; if "$@"; then fail "$name"; else pass "$name"
 mode_of() { stat -c '%a' -- "$1" 2>/dev/null || stat -f '%Lp' -- "$1"; }
 mode_is() { [ "$(mode_of "$2")" = "$1" ]; }
 absent() { [ ! -e "$1" ]; }
+has_marker() { compgen -G "$1/dokene-*.ok" > /dev/null; }
 empty_dir() { [ -z "$(ls -A -- "$1")" ]; }
 # override_resets SERVICE: the line after the service name in the override is the port reset.
 override_resets() { awk -v s="  $1:" '$0 == s { getline; if ($0 == "    ports: !reset []") ok = 1 } END { exit !ok }' "$OVERRIDE"; }
@@ -34,16 +39,33 @@ for tool in age age-keygen jq tar git; do
 done
 
 # --- a stub docker: answers the snapshot session one line per query, prints a synthetic dump, and lists a volume
-# only when STUB_VOLUME names one.
+# only when STUB_VOLUME names one (STUB_LABELLED_VOLUME for the listing that asks for the restore label). The other
+# STUB_ values make one call fail the way a broken stack would.
 STUB="$WORK/stub"; mkdir -p "$STUB"
 cat > "$STUB/docker" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"
 case "$*" in
-    "volume ls"*) [ -n "${STUB_VOLUME:-}" ] && printf '%s\n' "$STUB_VOLUME"; exit 0 ;;
+    "volume ls"*)
+        [ -n "${STUB_VOLUME_FAIL:-}" ] && exit 1
+        case "$*" in
+            *label=io.dokene.restore=true*) volume="${STUB_LABELLED_VOLUME:-}" ;;
+            *) volume="${STUB_VOLUME:-}" ;;
+        esac
+        [ -n "$volume" ] && printf '%s\n' "$volume"
+        exit 0 ;;
     *pg_dump*)
         [ -n "${STUB_FAIL_DUMP:-}" ] && exit 1
         printf 'PGDMP synthetic dump %s\n' "$*"; exit 0 ;;
+    *pg_restore*)
+        cat > /dev/null
+        if [ -n "${STUB_FAIL_RESTORE:-}" ]; then
+            printf 'pg_restore: error: COPY failed for table "customers"\nCONTEXT:  COPY customers, line 1: "Synthetic Row Content"\n' >&2
+            exit 1
+        fi
+        exit 0 ;;
+    *pg_isready*) [ -n "${STUB_POSTGRES_DOWN:-}" ] && exit 1; exit 0 ;;
+    *" ps "*) [ -n "${STUB_POSTGRES_DOWN:-}" ] || printf 'c0ffee\n'; exit 0 ;;
     *psql*)
         while IFS= read -r line; do
             case "$line" in
@@ -70,6 +92,9 @@ age-keygen -o "$WORK/key2.txt" 2>/dev/null
 age-keygen -y "$WORK/key1.txt" > "$WORK/one-recipient.txt"
 { printf '# the two maintainers\n\n'; cat "$WORK/recipients.txt"; } > "$WORK/commented-recipients.txt"
 { cat "$WORK/recipients.txt"; printf 'not-a-key\n'; } > "$WORK/bad-recipients.txt"
+{ cat "$WORK/one-recipient.txt"; cat "$WORK/one-recipient.txt"; } > "$WORK/duplicate-recipients.txt"
+# Passes the line check, then age refuses it: the way to make the encryption step fail.
+{ cat "$WORK/recipients.txt"; printf 'age1zzzz\n'; } > "$WORK/invalid-recipients.txt"
 
 # run NAME [VAR=value...] -- ARGS...: runs the script with the stub docker, a clean set of DOKENE_BACKUP_* and
 # DOKENE_RESTORE_* values and its own TMPDIR; leaves STATUS, $WORK/NAME.out and $WORK/NAME.err.
@@ -100,6 +125,14 @@ for setting in DOKENE_FOLLOW_UP_SCHEDULER_ENABLED DOKENE_MESSAGING_OUTBOUND_ENAB
                DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_INBOX_ENABLED; do
     assert "the override fixes $setting to false" grep -qE "^      $setting: \"false\"\$" "$OVERRIDE"
 done
+assert "the override marks the database volume as made by the restore script" grep -qE '^      io\.dokene\.restore: "true"$' "$OVERRIDE"
+assert "the override closes the project network to the outside" test \
+    "$(awk '$0 == "networks:" { getline a; getline b; print a "|" b }' "$OVERRIDE")" = "  default:|    internal: true"
+for path in 'backend/src/main/java/io/github/stevdrey/dokene/migration/**' \
+            'backend/src/main/java/io/github/stevdrey/dokene/tenant/persistence/jpa/TenantContextSigningKeyCallback.java' \
+            'backend/src/main/resources/application.yml' 'backend/build.gradle'; do
+    assert "the workflow runs for a pull request and a push that change $path" test "$(grep -cF -- "- '$path'" "$WORKFLOW")" = 2
+done
 refute "the override reads nothing from the caller's environment" grep -q '\$' <(grep -v '^#' "$OVERRIDE")
 assert ".backups/ is git ignored" git -C "$ROOT_DIR" check-ignore -q .backups/x
 assert ".restore/ is git ignored" git -C "$ROOT_DIR" check-ignore -q .restore/x
@@ -126,6 +159,9 @@ run bad-recipients DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/b
 assert "backup with a line that is not a public key exits 2" test "$STATUS" = 2
 run bad-minimum DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/recipients.txt" DOKENE_BACKUP_MIN_RECIPIENTS=0 -- backup
 assert "backup with a minimum of 0 exits 2" test "$STATUS" = 2
+run duplicate-recipients DOKENE_BACKUP_DIR="$B" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/duplicate-recipients.txt" -- backup
+assert "backup with the same recipient twice exits 2" test "$STATUS" = 2
+assert "the refusal says the key is listed twice" grep -q 'lists the same key twice' "$WORK/duplicate-recipients.err"
 assert "no refusal created the backup directory" absent "$B"
 refute "no refusal reached docker" grep -q . "$STUB_LOG"
 mkdir "$WORK/open-backups"; chmod 755 "$WORK/open-backups"
@@ -192,6 +228,21 @@ assert "a failed dump leaves no backup file and no directory" absent "$WORK/back
 assert "a failed dump prints no backup id" test ! -s "$WORK/failed-dump.out"
 assert "a failed dump removes the private temporary directory" empty_dir "$WORK/tmp-failed-dump"
 
+# --- a failed encryption leaves no file and no marker
+run failed-age DOKENE_BACKUP_DIR="$WORK/backups-age" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/invalid-recipients.txt" -- backup
+refute "a failed encryption does not exit 0" test "$STATUS" = 0
+assert "a failed encryption reached the encryption step" grep -q 'could not encrypt the archive' "$WORK/failed-age.err"
+assert "a failed encryption leaves no archive, sidecar or marker" empty_dir "$WORK/backups-age"
+assert "a failed encryption prints no backup id" test ! -s "$WORK/failed-age.out"
+assert "a failed encryption removes the private temporary directory" empty_dir "$WORK/tmp-failed-age"
+
+# --- a checksum tool that fails is not recorded as an empty checksum
+mkdir "$WORK/broken-sha"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/broken-sha/sha256sum"; chmod +x "$WORK/broken-sha/sha256sum"
+run failed-sha PATH="$WORK/broken-sha:$STUB:$PATH" DOKENE_BACKUP_DIR="$WORK/backups-sha" DOKENE_BACKUP_RECIPIENTS_FILE="$WORK/recipients.txt" -- backup
+refute "a failed checksum does not exit 0" test "$STATUS" = 0
+refute "a failed checksum leaves no complete backup" has_marker "$WORK/backups-sha"
+
 # --- an existing backup id is not overwritten
 ID_FILES="$(ls -A "$B" | wc -l | tr -d ' ')"
 mkdir "$WORK/clock"
@@ -217,6 +268,94 @@ run restore-existing DOKENE_BACKUP_DIR="$B" DOKENE_RESTORE_PROJECT=dokene-unit-r
 assert "restore into a project that has a database volume exits 4" test "$STATUS" = 4
 assert "the existing volume refusal creates no restore state" absent "$ROOT_DIR/.restore/dokene-unit-restore"
 refute "the existing volume refusal starts nothing" grep -q 'compose' "$STUB_LOG"
+
+run restore-open-dir DOKENE_BACKUP_DIR="$WORK/open-backups" -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore from a directory others can open exits 2" test "$STATUS" = 2
+: > "$STUB_LOG"
+run restore-blind DOKENE_BACKUP_DIR="$B" DOKENE_RESTORE_PROJECT="$UNIT_PROJECT" STUB_VOLUME_FAIL=1 -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore exits 1 when Docker cannot list the volumes" test "$STATUS" = 1
+assert "a volume listing that fails creates no restore state" absent "$UNIT_STATE"
+refute "a volume listing that fails starts nothing" grep -q 'compose' "$STUB_LOG"
+
+# --- restore validation; the stub stands in for the target, so a valid backup goes all the way through
+# unit_restore NAME [VAR=value...] -- ARGS...: a restore from $B into the unit project.
+unit_restore() { local name="$1"; shift; run "$name" DOKENE_BACKUP_DIR="$B" DOKENE_RESTORE_PROJECT="$UNIT_PROJECT" "$@"; }
+result_is() { jq -e --arg status "$1" --arg step "$2" '.status == $status and (.failedStep // "") == $step' "$UNIT_STATE/restore-result.json" > /dev/null; }
+# forge ID FILTER: a complete backup ID in $B, made of the real dump and the sealed manifest changed by the jq FILTER.
+forge() {
+    local id="$1" filter="$2" dir="$WORK/forge-$1"
+    mkdir "$dir" && cp "$WORK/open-key1/dump.pgc" "$dir/dump.pgc" \
+        && jq --arg id "$id" "$filter" "$SEALED" > "$dir/sealed-manifest.json" \
+        && COPYFILE_DISABLE=1 tar -C "$dir" -cf - dump.pgc sealed-manifest.json | age -R "$WORK/recipients.txt" -o "$B/dokene-$id.tar.age" \
+        && jq --arg id "$id" '.backupId = $id' "$SIDECAR" > "$B/dokene-$id.manifest.json" && : > "$B/dokene-$id.ok"
+}
+SHORT="${ID#*-}"
+
+unit_restore restore-ok -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore of a complete backup exits 0" test "$STATUS" = 0
+assert "restore of a complete backup records PASSED" result_is PASSED ""
+assert "a restore that passed keeps no pg_restore messages" absent "$UNIT_STATE/pg-restore.err"
+
+NO_MARKER="19700101T000001Z-$SHORT"
+cp "$B/dokene-$ID.tar.age" "$B/dokene-$NO_MARKER.tar.age"
+jq --arg id "$NO_MARKER" '.backupId = $id' "$SIDECAR" > "$B/dokene-$NO_MARKER.manifest.json"
+: > "$STUB_LOG"
+unit_restore restore-no-marker -- restore --backup "$NO_MARKER" --identity "$WORK/key1.txt"
+assert "restore of a backup without its .ok marker exits 3" test "$STATUS" = 3
+assert "restore of a backup without its .ok marker records FAILED at validate" result_is FAILED validate
+refute "restore of a backup without its .ok marker starts nothing" grep -q 'compose' "$STUB_LOG"
+
+SWAPPED="19700101T000002Z-$SHORT"
+cp "$B/dokene-$ID.tar.age" "$B/dokene-$SWAPPED.tar.age"
+jq --arg id "$SWAPPED" '.backupId = $id' "$SIDECAR" > "$B/dokene-$SWAPPED.manifest.json"
+: > "$B/dokene-$SWAPPED.ok"
+: > "$STUB_LOG"
+unit_restore restore-swapped -- restore --backup "$SWAPPED" --identity "$WORK/key1.txt"
+assert "restore of an archive sealed under another backup id exits 3" test "$STATUS" = 3
+assert "the refusal says the archive belongs to another backup id" grep -q 'sealed under another backup id' "$WORK/restore-swapped.err"
+refute "restore of an archive sealed under another backup id starts nothing" grep -q 'compose' "$STUB_LOG"
+
+NO_COUNTS="19700101T000003Z-$SHORT"
+forge "$NO_COUNTS" '.backupId = $id | .tableRowCounts = {}'
+unit_restore restore-no-counts -- restore --backup "$NO_COUNTS" --identity "$WORK/key1.txt"
+assert "restore of a sealed manifest without table counts exits 3" test "$STATUS" = 3
+
+FEWER_TABLES="19700101T000004Z-$SHORT"
+forge "$FEWER_TABLES" '.backupId = $id | del(.tableRowCounts["dokene.tenants"])'
+unit_restore restore-fewer-tables -- restore --backup "$FEWER_TABLES" --identity "$WORK/key1.txt"
+assert "restore exits 5 when the target holds a table the sealed manifest lacks" test "$STATUS" = 5
+assert "the error names the table the sealed manifest lacks" grep -qx 'dokene\.tenants: sealed no such table, restored 2' "$WORK/restore-fewer-tables.err"
+
+age-keygen -o "$WORK/stranger.txt" 2>/dev/null
+unit_restore restore-stranger -- restore --backup "$ID" --identity "$WORK/stranger.txt"
+assert "restore with a key that is not a recipient exits 3" test "$STATUS" = 3
+assert "restore with a key that is not a recipient shows the reason age gives" grep -q 'no identity matched' "$WORK/restore-stranger.err"
+
+unit_restore restore-failed STUB_FAIL_RESTORE=1 -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore exits 6 when pg_restore fails" test "$STATUS" = 6
+refute "a failed pg_restore prints no row content" grep -q 'Synthetic Row Content' "$WORK/restore-failed.err" "$WORK/restore-failed.out"
+assert "a failed pg_restore keeps its messages in a file of the restore state" grep -q 'Synthetic Row Content' "$UNIT_STATE/pg-restore.err"
+assert "the pg_restore messages file has mode 600" mode_is 600 "$UNIT_STATE/pg-restore.err"
+assert "the error names the pg_restore messages file" grep -qF "$UNIT_STATE/pg-restore.err" "$WORK/restore-failed.err"
+
+: > "$STUB_LOG"
+unit_restore restore-down STUB_POSTGRES_DOWN=1 -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore exits 6 when the postgres container is not running" test "$STATUS" = 6
+assert "restore records FAILED at create-target when the postgres container is not running" result_is FAILED create-target
+assert "restore stops waiting once the postgres container is gone" test "$(grep -c 'pg_isready' "$STUB_LOG")" = 1
+refute "no restore output printed a private key" grep -qs 'AGE-SECRET-KEY' "$WORK"/restore-*.out "$WORK"/restore-*.err
+
+# --- teardown only removes a volume this script made
+: > "$STUB_LOG"
+run teardown-foreign STUB_VOLUME="${UNIT_PROJECT}_dokene-postgres" -- teardown --project "$UNIT_PROJECT"
+assert "teardown of a volume without the restore label exits 2" test "$STATUS" = 2
+refute "teardown of a volume without the restore label removes nothing" grep -q 'down' "$STUB_LOG"
+assert "teardown of a volume without the restore label keeps the restore state" test -d "$UNIT_STATE"
+run teardown-own STUB_VOLUME="${UNIT_PROJECT}_dokene-postgres" STUB_LABELLED_VOLUME="${UNIT_PROJECT}_dokene-postgres" -- teardown --project "$UNIT_PROJECT"
+assert "teardown of a volume with the restore label exits 0" test "$STATUS" = 0
+assert "teardown of a volume with the restore label removes the project and its volume" grep -q -- "-p $UNIT_PROJECT .* down --volumes --remove-orphans\$" "$STUB_LOG"
+assert "teardown removes the restore state" absent "$UNIT_STATE"
+[ -n "$RESTORE_ROOT_EXISTED" ] || assert "teardown leaves no empty .restore directory" absent "$ROOT_DIR/.restore"
 
 # --- teardown refusals
 : > "$STUB_LOG"

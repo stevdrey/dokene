@@ -15,6 +15,8 @@ BR_STATE_ROOT="$BR_ROOT_DIR/.restore"
 BR_RESTORE_OVERRIDE="$BR_ROOT_DIR/infra/docker/restore/compose.restore.yaml"
 BR_BACKUP_ID_PATTERN='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7}$'
 BR_EXCLUDED_TABLE='dokene.tenant_context_signing_keys'
+# The label compose.restore.yaml puts on the database volume; teardown deletes no volume without it.
+BR_RESTORE_LABEL='io.dokene.restore=true'
 # Seconds one catalog query of the snapshot session may take before the backup gives up.
 BR_QUERY_TIMEOUT=120
 
@@ -39,8 +41,17 @@ br_require_tools() {
 br_mode() { stat -c '%a' -- "$1" 2>/dev/null || stat -f '%Lp' -- "$1"; }
 br_owner() { stat -c '%u' -- "$1" 2>/dev/null || stat -f '%u' -- "$1"; }
 br_bytes() { wc -c < "$1" | tr -d ' '; }
+# br_sha256 FILE: prints the checksum, and fails when the tool gave anything else, so an empty value is never recorded.
 br_sha256() {
-    if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi
+    local sum
+    if command -v sha256sum >/dev/null 2>&1; then sum="$(sha256sum < "$1" | cut -d' ' -f1)"; else sum="$(shasum -a 256 < "$1" | cut -d' ' -f1)"; fi
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || return 1
+    printf '%s' "$sum"
+}
+
+# br_private_dir DIR: DIR is a directory of the caller's own that no other user can open.
+br_private_dir() {
+    [ -d "$1" ] && [ "$(br_owner "$1")" = "$(id -u)" ] && [ $(( 8#$(br_mode "$1") & 8#077 )) -eq 0 ]
 }
 
 # br_write_private FILE MODE: writes standard input to FILE, which is never readable by others even for an instant,
@@ -77,13 +88,27 @@ br_install_traps() {
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    # Without this a write to a snapshot session that has died would end the script before the cleanup runs.
+    trap 'exit 141' PIPE
 }
 
 # --- compose
 
 br_valid_restore_project() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*-restore$ ]]; }
 
-br_volume_exists() { [ -n "$(docker volume ls -q --filter "name=^$1_dokene-postgres\$" 2>/dev/null)" ]; }
+# br_volume_list PROJECT [FILTER...]: prints the project's database volume if it exists and matches the filters;
+# fails when Docker cannot be asked, which is not the same answer as "no volume".
+br_volume_list() {
+    local project="$1"
+    shift
+    docker volume ls -q --filter "name=^${project}_dokene-postgres\$" "$@" 2>/dev/null
+}
+
+br_volume_exists() {
+    local found
+    found="$(br_volume_list "$1")" || br_die 1 "could not ask Docker whether the project $1 has a database volume"
+    [ -n "$found" ]
+}
 
 # br_compose_isolated PROJECT STATE_DIR ARGS...: a compose call for a project this script created. The env file and
 # the secret files come from STATE_DIR only, and every variable compose.yaml could interpolate is removed from the
@@ -153,15 +178,23 @@ br_new_state() {
 
 # br_teardown_project PROJECT: removes the project's containers, network and volume, then its state directory. With
 # no state directory left, placeholder values stand in, since `down` only needs compose.yaml to interpolate.
+# Returns 2 and removes nothing when the project has a database volume this script did not make: the project name
+# alone proves little, since a development stack in a directory named like a restore project gets the same name.
 br_teardown_project() {
-    local project="$1" state="$BR_STATE_ROOT/$1"
+    local project="$1" state="$BR_STATE_ROOT/$1" found own
+    found="$(br_volume_list "$project")" || return 1
+    if [ -n "$found" ]; then
+        own="$(br_volume_list "$project" --filter "label=$BR_RESTORE_LABEL")" || return 1
+        [ -n "$own" ] || return 2
+    fi
     if [ ! -f "$state/restore.env" ]; then
         br_private_tmp
         state="$BR_TMP/teardown-$project"
         br_generate_state "$state" || return 1
     fi
     br_compose_isolated "$project" "$state" down --volumes --remove-orphans || return 1
-    rm -rf -- "${BR_STATE_ROOT:?}/$project"
+    rm -rf -- "${BR_STATE_ROOT:?}/$project" || return 1
+    rmdir -- "$BR_STATE_ROOT" 2>/dev/null || true
 }
 
 # br_psql PROJECT [PSQL_ARGS...]: psql in the project's postgres container as the bootstrap role, over the Unix
@@ -177,14 +210,16 @@ br_psql() {
 
 # br_wait_postgres PROJECT: waits for the server that accepts TCP connections. During first start the image runs a
 # temporary server on the Unix socket only, for the init scripts, and then restarts; that one must not be used.
+# Gives up at once when the container is no longer running, since a server that died during init never answers.
 br_wait_postgres() {
-    local project="$1" attempt
+    local project="$1" attempt running
     for attempt in $(seq 1 90); do
         # shellcheck disable=SC2016
         if br_compose "$project" exec -T postgres \
             sh -c 'pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' </dev/null >/dev/null 2>&1; then
             return 0
         fi
+        running="$(br_compose "$project" ps --status running -q postgres 2>/dev/null)" && [ -z "$running" ] && return 1
         sleep 1
     done
     return 1
@@ -256,7 +291,7 @@ br_snapshot_open() {
 
 # br_snapshot_send SQL: sends one statement, flattened to one line, without waiting for an answer.
 br_snapshot_send() {
-    printf '%s\n' "$(printf '%s' "$1" | tr '\n' ' ')" >&"$BR_SNAP_IN" 2>/dev/null
+    { printf '%s\n' "$(printf '%s' "$1" | tr '\n' ' ')" >&"$BR_SNAP_IN"; } 2>/dev/null
 }
 
 # br_snapshot_ask SQL: sends one statement and prints its one line answer; fails on a closed session or a timeout.
@@ -270,7 +305,7 @@ br_snapshot_ask() {
 br_snapshot_close() {
     local pid="$BR_SNAP_PID"
     [ -n "$pid" ] || return 0
-    printf 'COMMIT;\n\\q\n' >&"$BR_SNAP_IN" 2>/dev/null
+    { printf 'COMMIT;\n\\q\n' >&"$BR_SNAP_IN"; } 2>/dev/null
     BR_SNAP_PID=""
     wait "$pid" 2>/dev/null
 }
