@@ -235,6 +235,13 @@ cmd_restore() {
         br_private_dir "$dir" || br_die "$BR_EXIT_USAGE" "DOKENE_BACKUP_DIR ($dir) must be a directory of your own with mode 700"
     fi
 
+    br_lock_project "$project"
+    case $? in
+        0) ;;
+        2) br_die 1 "another restore into $project is running; if none is, one was killed: remove $BR_STATE_ROOT/$project.lock" ;;
+        *) br_die 1 "could not write $BR_STATE_ROOT" ;;
+    esac
+
     # Checked before anything else touches the backup or the target (AC-7).
     br_volume_exists "$project" && br_die "$BR_EXIT_EXISTS" \
         "the project $project already has a database volume; run teardown --project $project first"

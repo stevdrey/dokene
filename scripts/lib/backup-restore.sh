@@ -25,6 +25,7 @@ BR_SNAP_PID=""
 BR_SNAP_IN=""
 BR_SNAP_OUT=""
 BR_PARTIAL_FILES=()
+BR_LOCK_DIR=""
 BR_CLEANUP_PROJECTS=()
 
 br_log() { printf '%s\n' "$*" >&2; }
@@ -76,6 +77,8 @@ br_cleanup() {
     trap - EXIT
     [ -n "$BR_SNAP_PID" ] && kill "$BR_SNAP_PID" 2>/dev/null
     [ "${#BR_PARTIAL_FILES[@]}" -gt 0 ] && rm -f -- "${BR_PARTIAL_FILES[@]}"
+    # Also drops a state root that only ever held the lock, so a refused restore leaves nothing behind.
+    [ -n "$BR_LOCK_DIR" ] && rmdir -- "$BR_LOCK_DIR" "$BR_STATE_ROOT" 2>/dev/null
     for project in ${BR_CLEANUP_PROJECTS[@]+"${BR_CLEANUP_PROJECTS[@]}"}; do
         br_teardown_project "$project" >/dev/null 2>&1
     done
@@ -167,6 +170,16 @@ br_generate_state() {
     # Mode 444 so the container user can read the mounted files; the mode 700 directory keeps other host users out.
     printf '%s' "$migration" | br_write_private "$state/secrets/DOKENE_DB_MIGRATION_PASSWORD" 444 || return 1
     printf '%s' "$signing_key" | br_write_private "$state/secrets/DOKENE_TENANT_CONTEXT_SIGNING_KEY" 444
+}
+
+# br_lock_project PROJECT: makes this run the only restore into PROJECT until it exits. Two restores that both saw
+# "no volume" would otherwise replace each other's state and import into the same database. Creating a directory
+# either succeeds or fails as one step, which is what makes it a lock. Returns 2 when another run holds it.
+br_lock_project() {
+    local lock="$BR_STATE_ROOT/$1.lock"
+    ( umask 077 && mkdir -p "$BR_STATE_ROOT" ) && chmod 700 "$BR_STATE_ROOT" || return 1
+    mkdir "$lock" 2>/dev/null || return 2
+    BR_LOCK_DIR="$lock"
 }
 
 # br_new_state PROJECT: a fresh state directory under .restore/ for a project that has no volume.

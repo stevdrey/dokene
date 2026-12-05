@@ -17,8 +17,17 @@ WORK="$(mktemp -d)"
 WORKFLOW="$ROOT_DIR/.github/workflows/scripts.yml"
 UNIT_PROJECT=dokene-unit-restore
 UNIT_STATE="$ROOT_DIR/.restore/$UNIT_PROJECT"
+UNIT_LOCK="$ROOT_DIR/.restore/$UNIT_PROJECT.lock"
+# The restore cases write real state under .restore/ for the unit project and delete it when the test ends. State
+# that was there before the test is someone's restore, so the test stops instead of replacing and deleting it.
+if [ -e "$UNIT_STATE" ] || [ -e "$UNIT_LOCK" ]; then
+    rmdir "$WORK"
+    printf 'FAIL %s or its lock already exists and this test would delete it; remove it first (teardown --project %s)\n' \
+        "$UNIT_STATE" "$UNIT_PROJECT"
+    exit 1
+fi
 RESTORE_ROOT_EXISTED=""; [ -e "$ROOT_DIR/.restore" ] && RESTORE_ROOT_EXISTED=1
-trap 'rm -rf -- "$WORK" "$UNIT_STATE"; rmdir "$ROOT_DIR/.restore" 2>/dev/null' EXIT
+trap 'rm -rf -- "$WORK" "$UNIT_STATE"; rmdir "$UNIT_LOCK" "$ROOT_DIR/.restore" 2>/dev/null' EXIT
 
 FAILURES=0
 pass() { printf 'ok   %s\n' "$1"; }
@@ -130,7 +139,8 @@ assert "the override closes the project network to the outside" test \
     "$(awk '$0 == "networks:" { getline a; getline b; print a "|" b }' "$OVERRIDE")" = "  default:|    internal: true"
 for path in 'backend/src/main/java/io/github/stevdrey/dokene/migration/**' \
             'backend/src/main/java/io/github/stevdrey/dokene/tenant/persistence/jpa/TenantContextSigningKeyCallback.java' \
-            'backend/src/main/resources/application.yml' 'backend/build.gradle'; do
+            'backend/src/main/resources/application.yml' 'backend/src/main/resources/application-migration.yml' \
+            'backend/build.gradle'; do
     assert "the workflow runs for a pull request and a push that change $path" test "$(grep -cF -- "- '$path'" "$WORKFLOW")" = 2
 done
 refute "the override reads nothing from the caller's environment" grep -q '\$' <(grep -v '^#' "$OVERRIDE")
@@ -277,6 +287,17 @@ assert "restore exits 1 when Docker cannot list the volumes" test "$STATUS" = 1
 assert "a volume listing that fails creates no restore state" absent "$UNIT_STATE"
 refute "a volume listing that fails starts nothing" grep -q 'compose' "$STUB_LOG"
 
+# --- one restore at a time per project
+mkdir -p "$UNIT_LOCK"
+: > "$STUB_LOG"
+run restore-busy DOKENE_BACKUP_DIR="$B" DOKENE_RESTORE_PROJECT="$UNIT_PROJECT" -- restore --backup "$ID" --identity "$WORK/key1.txt"
+assert "restore exits 1 while another restore holds the project" test "$STATUS" = 1
+assert "the refusal says another restore is running" grep -q 'another restore' "$WORK/restore-busy.err"
+refute "a restore that found the project held asks Docker nothing" grep -q . "$STUB_LOG"
+assert "a restore that found the project held creates no restore state" absent "$UNIT_STATE"
+assert "a restore that found the project held leaves the other restore's lock" test -d "$UNIT_LOCK"
+rmdir "$UNIT_LOCK"
+
 # --- restore validation; the stub stands in for the target, so a valid backup goes all the way through
 # unit_restore NAME [VAR=value...] -- ARGS...: a restore from $B into the unit project.
 unit_restore() { local name="$1"; shift; run "$name" DOKENE_BACKUP_DIR="$B" DOKENE_RESTORE_PROJECT="$UNIT_PROJECT" "$@"; }
@@ -295,6 +316,7 @@ unit_restore restore-ok -- restore --backup "$ID" --identity "$WORK/key1.txt"
 assert "restore of a complete backup exits 0" test "$STATUS" = 0
 assert "restore of a complete backup records PASSED" result_is PASSED ""
 assert "a restore that passed keeps no pg_restore messages" absent "$UNIT_STATE/pg-restore.err"
+assert "a restore that ended releases the project" absent "$UNIT_LOCK"
 
 NO_MARKER="19700101T000001Z-$SHORT"
 cp "$B/dokene-$ID.tar.age" "$B/dokene-$NO_MARKER.tar.age"
