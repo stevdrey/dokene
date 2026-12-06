@@ -69,7 +69,8 @@ export const LAST_RUN_COPY: Record<LastRunState, StateCopy> = {
   DISABLED: {
     label: 'Desactivado',
     tone: 'neutral',
-    description: 'El procesamiento automático está desactivado en el servidor.'
+    description:
+      'El servidor que respondió no ejecuta el procesamiento automático y no hay ejecuciones recientes registradas.'
   }
 };
 

@@ -26,9 +26,11 @@ function failureText(failure: Failure): string {
 }
 
 function OperationsDashboardView() {
-  const { state, refresh } = useOperationsSummary();
+  const { state, refresh, coolingDown } = useOperationsSummary();
   const fetchedAt = state.kind === 'ready' ? state.fetchedAt : null;
   const busy = state.kind === 'loading' || (state.kind === 'ready' && state.refreshing);
+  // A denied workspace gets no retry anywhere: neither the alert nor the header offers one.
+  const forbidden = state.kind === 'failed' && state.failure.kind === 'forbidden';
 
   // Announces each refresh that landed (not the first read); the time keeps the text new for every refresh.
   const announcement =
@@ -42,9 +44,9 @@ function OperationsDashboardView() {
         <h1 className="operations-dashboard__heading">{COPY.heading}</h1>
         <p className="operations-dashboard__intro">{COPY.intro}</p>
       </div>
-      {state.kind !== 'sessionEnded' && (
+      {state.kind !== 'sessionEnded' && !forbidden && (
         <div className="operations-dashboard__actions">
-          <Button type="button" variant="secondary" onClick={refresh} disabled={busy} aria-busy={busy}>
+          <Button type="button" variant="secondary" onClick={refresh} disabled={busy || coolingDown} aria-busy={busy}>
             {busy && state.kind === 'ready' ? COPY.refreshing : COPY.refresh}
           </Button>
           {fetchedAt && (
@@ -76,7 +78,7 @@ function OperationsDashboardView() {
         <div role="alert" className="operations-dashboard__error">
           <p>{failureText(state.failure)}</p>
           {state.failure.kind !== 'forbidden' && (
-            <Button type="button" variant="secondary" onClick={refresh}>
+            <Button type="button" variant="secondary" onClick={refresh} disabled={coolingDown}>
               {COPY.retry}
             </Button>
           )}

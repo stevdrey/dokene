@@ -39,6 +39,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   const initials = identityId ? identityId.substring(0, 2).toUpperCase() : 'OP';
   const roleLabel = formatTenantRole(activeWorkspace?.role);
   const resolvedChildren = typeof children === 'function' ? children(activeTab) : children;
+  // Operación and Configuración are reached from "Más" on mobile, so it stays the current bottom tab there.
+  const masCurrent = activeTab === 'mas' || activeTab === 'operacion' || activeTab === 'configuracion';
   const hasRenderableChildren = React.Children.toArray(resolvedChildren).length > 0;
 
   // main is focusable only while the skip link puts focus there: a permanent tabIndex would make every click on its
@@ -488,8 +490,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         <button
           type="button"
           aria-label="Más opciones"
-          className={`mobile-nav-btn ${activeTab === 'mas' ? 'active' : ''}`}
-          aria-current={activeTab === 'mas' ? 'page' : undefined}
+          className={`mobile-nav-btn ${masCurrent ? 'active' : ''}`}
+          aria-current={masCurrent ? 'page' : undefined}
           onClick={() => setActiveTab('mas')}
         >
           <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '22px' }}>

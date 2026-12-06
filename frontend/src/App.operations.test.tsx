@@ -72,10 +72,14 @@ describe('App operations tab', () => {
     setWorkspace({ tenantId: 't-1', displayName: 'Café & Taller Artesano', role: 'VIEWER' });
     render(<App />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Más opciones', hidden: true }));
+    const more = screen.getByRole('button', { name: 'Más opciones', hidden: true });
+    fireEvent.click(more);
     fireEvent.click(screen.getByRole('button', { name: 'Abrir Operación' }));
 
     expect(screen.getByText('Tablero t-1')).toBeInTheDocument();
+    // The bottom bar keeps "Más" as the current tab for pages reached from it.
+    expect(more).toHaveAttribute('aria-current', 'page');
+    expect(more).toHaveClass('active');
   });
 
   it('shows a note instead of a dashboard when no workspace is selected', () => {

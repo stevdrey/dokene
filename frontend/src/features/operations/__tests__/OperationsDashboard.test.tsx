@@ -1,7 +1,7 @@
 // ABOUTME: Tests the operations dashboard in jsdom with fetch answered from the shared v1 fixtures (issue 464): every
 // ABOUTME: section state, loading, errors, rate limit, session end, refresh, tenant switch, no polling and accessibility.
 import summaryJson from '../../../../../backend/src/test/resources/contracts/operations/v1/summary.json?raw';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { httpClient } from '@/shared/api/httpClient';
 import { OperationsDashboard } from '../components/OperationsDashboard';
@@ -170,7 +170,7 @@ describe('OperationsDashboard', () => {
     renderDashboard();
 
     expect(await screen.findByText('Desactivado')).toBeInTheDocument();
-    expect(within(lastRun()).getByText(/desactivado en el servidor/)).toBeInTheDocument();
+    expect(within(lastRun()).getByText(/El servidor que respondió no ejecuta el procesamiento automático/)).toBeInTheDocument();
   });
 
   it('says a section is unavailable instead of showing zero or healthy', async () => {
@@ -237,18 +237,48 @@ describe('OperationsDashboard', () => {
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent('No tienes permiso para ver la operación de este espacio de trabajo.');
       expect(within(alert).queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Actualiza/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('region')).not.toBeInTheDocument();
     });
 
-    it('asks to wait for the Retry-After seconds on 429, then retries on request', async () => {
-      installServer({ status: 429, headers: { 'Retry-After': '7' } }, ok('healthyWithBacklog'));
+    it('asks to wait for the Retry-After seconds on 429', async () => {
+      installServer({ status: 429, headers: { 'Retry-After': '7' } });
       renderDashboard();
 
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent('Se consultó el estado demasiadas veces seguidas. Espera 7 s antes de volver a actualizar.');
-      fireEvent.click(within(alert).getByRole('button', { name: 'Reintentar' }));
+    });
+
+    it('blocks both retry controls until Retry-After has passed, then retries on request', async () => {
+      installServer({ status: 429, headers: { 'Retry-After': '1' } }, ok('healthyWithBacklog'));
+      renderDashboard();
+
+      const alert = await screen.findByRole('alert');
+      const retry = within(alert).getByRole('button', { name: 'Reintentar' });
+      expect(retry).toBeDisabled();
+      expect(refreshButton()).toBeDisabled();
+      fireEvent.click(retry);
+      fireEvent.click(refreshButton());
+      expect(calls).toHaveLength(1);
+
+      await waitFor(() => expect(retry).toBeEnabled(), { timeout: 2500 });
+      expect(refreshButton()).toBeEnabled();
+      fireEvent.click(retry);
       expect(await screen.findByText('Funcionando')).toBeInTheDocument();
       expect(calls).toHaveLength(2);
+    });
+
+    it('keeps a refresh 429 cooldown on the header button while showing the old data', async () => {
+      installServer(ok('healthyWithBacklog'), { status: 429, headers: { 'Retry-After': '30' } });
+      renderDashboard();
+      await screen.findByText('Funcionando');
+
+      fireEvent.click(refreshButton());
+      expect(await screen.findByRole('alert')).toHaveTextContent('Espera 30 s');
+      expect(refreshButton()).toBeDisabled();
+      fireEvent.click(refreshButton());
+      expect(calls).toHaveLength(2);
+      expect(screen.getByText('Funcionando')).toBeInTheDocument();
     });
 
     it('shows a friendly message on 500 without any server detail', async () => {
@@ -258,6 +288,15 @@ describe('OperationsDashboard', () => {
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent(/Ocurrió un problema en el servidor/);
       expect(within(alert).getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
+    });
+
+    it('never shows text from an error body', async () => {
+      installServer({ status: 500, body: { message: 'upstream db-primary-2 timeout' } });
+      renderDashboard();
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(/Ocurrió un problema en el servidor/);
+      expect(alert).not.toHaveTextContent('db-primary-2');
     });
 
     it('shows a generic message when the network fails', async () => {
