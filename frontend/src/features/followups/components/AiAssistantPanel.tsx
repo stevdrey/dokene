@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/shared/components/Button';
 import { isFocusLost } from '@/shared/utils/focus';
 import {
@@ -219,7 +219,12 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const showRecommendation = recData !== null && !isStale;
   const showDraftEditor = showRecommendation && draftData?.status === 'AVAILABLE' && !!draftData.draft;
 
-  useEffect(() => {
+  // Focus effects run as layout effects, i.e. synchronously in the commit that rendered the
+  // outcome. A passive effect may run a macrotask later (under load the scheduler yields between
+  // commit and passive effects), so a click arriving in between would arm the recovery marker
+  // below and the previous render's effect would consume it without acting, leaving the new
+  // outcome with focus on the body.
+  useLayoutEffect(() => {
     if (showDraftEditor) {
       textareaRef.current?.focus();
     }
@@ -231,7 +236,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   // A queue refresh still in flight may remove this detail, so recovery waits for it to settle
   // (the workbench recovers focus if the detail is gone).
   const refreshPending = staleRefresh === 'pending' || assistant.ineligibleRefresh === 'pending';
-  useEffect(() => {
+  useLayoutEffect(() => {
     awaitingOutcomeRef.current = busy || refreshPending;
     if (busy || refreshPending || !focusRecoveryRef.current) return;
     focusRecoveryRef.current = false;
@@ -299,7 +304,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   // Opening the confirmation always moves focus to it, even when the opener stays (e.g.
   // "Consultar de nuevo" above the editor), so keyboard users land on the decision.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (activeDiscard) {
       discardConfirmRef.current?.focus();
     }

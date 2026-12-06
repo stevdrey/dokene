@@ -1238,6 +1238,43 @@ describe('AiAssistantPanel', () => {
       );
     });
 
+    it("recovers focus when the next click lands before the previous outcome's passive effects ran", async () => {
+      vi.spyOn(followUpApi, 'requestRecommendation').mockResolvedValue({ data: baseRec, version: 3 });
+      vi.spyOn(followUpApi, 'requestDraft').mockResolvedValue({ data: noDraft, version: 3 });
+      renderPanel();
+      await getRecommendation();
+      activate('Generar borrador');
+
+      // Reproduce a loaded CI runner: the scheduler yields after every task (so passive effects
+      // get their own macrotask) and the test resumes before that macrotask runs.
+      let now = performance.now();
+      const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => (now += 50));
+      const stall = new MutationObserver(() => {
+        let chain = Promise.resolve();
+        for (let i = 0; i < 30; i++) chain = chain.then(() => undefined);
+        void chain.then(() => {
+          const start = Date.now();
+          while (Date.now() - start < 5) {
+            // Busy-wait past the 1 ms setTimeout used by findBy* before React's next task.
+          }
+        });
+      });
+      stall.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      try {
+        await screen.findByText(/La IA no pudo redactar un borrador/);
+      } finally {
+        stall.disconnect();
+        nowSpy.mockRestore();
+      }
+
+      activate('Regenerar borrador');
+      await screen.findByRole('button', { name: 'Regenerar borrador' });
+
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: 'Recomendación de la IA' })).toHaveFocus()
+      );
+    });
+
     it('moves focus to the editor after confirming a discard', async () => {
       vi.spyOn(followUpApi, 'requestRecommendation').mockResolvedValue({ data: baseRec, version: 3 });
       vi.spyOn(followUpApi, 'requestDraft').mockResolvedValue({ data: baseDraft, version: 3 });
