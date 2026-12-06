@@ -9,6 +9,7 @@ import { CustomerList } from './features/customers/components/CustomerList';
 import { CustomerProfile } from './features/customers/components/CustomerProfile';
 import { FollowUpWorkbench } from './features/followups/components/FollowUpWorkbench';
 import { IntegrationStatusPanel } from './features/integrations/components/IntegrationStatusPanel';
+import { OperationsDashboard } from './features/operations/components/OperationsDashboard';
 import { OperatingCurrencySettings } from './features/tenants/OperatingCurrencySettings';
 
 const MainAppContent: React.FC = () => {
@@ -217,6 +218,15 @@ const MainAppContent: React.FC = () => {
           }}
         />
       )}
+
+      {activeTab === 'operacion' &&
+        (activeWorkspace ? (
+          <OperationsDashboard workspace={{ tenantId: activeWorkspace.tenantId }} />
+        ) : (
+          <p style={{ fontSize: 'var(--font-size-secondary)', color: 'var(--color-text-muted)' }}>
+            Selecciona un espacio de trabajo para ver su operación.
+          </p>
+        ))}
 
       {activeTab === 'configuracion' &&
         (activeWorkspace ? (
