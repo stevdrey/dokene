@@ -1,0 +1,122 @@
+{
+  "enums": {
+    "Availability": ["AVAILABLE", "UNAVAILABLE"],
+    "LastRunState": ["OK", "FAILED", "STALE", "NEVER_RAN", "DISABLED"],
+    "ProviderHealthState": ["HEALTHY", "DEGRADED", "UNAVAILABLE", "UNKNOWN"],
+    "MessagingProviderKey": ["META_WHATSAPP"]
+  },
+  "response": {
+    "valid": {
+      "healthyWithBacklog": {
+        "backlog": {
+          "availability": "AVAILABLE",
+          "pending": {"count": 12, "capped": false},
+          "due": {"count": 5, "capped": false},
+          "claimed": {"count": 2, "capped": false},
+          "expiredClaims": {"count": 0, "capped": false},
+          "retry": {"count": 1, "capped": false},
+          "exhausted": {"count": 0, "capped": false},
+          "oldestDueAgeSeconds": 340
+        },
+        "lastRun": {"availability": "AVAILABLE", "state": "OK"},
+        "providerHealth": {
+          "availability": "AVAILABLE",
+          "provider": "META_WHATSAPP",
+          "state": "HEALTHY",
+          "stateChangedAt": "2026-11-30T14:02:11Z"
+        }
+      },
+      "emptyBacklogNeverRan": {
+        "backlog": {
+          "availability": "AVAILABLE",
+          "pending": {"count": 0, "capped": false},
+          "due": {"count": 0, "capped": false},
+          "claimed": {"count": 0, "capped": false},
+          "expiredClaims": {"count": 0, "capped": false},
+          "retry": {"count": 0, "capped": false},
+          "exhausted": {"count": 0, "capped": false},
+          "oldestDueAgeSeconds": null
+        },
+        "lastRun": {"availability": "AVAILABLE", "state": "NEVER_RAN"},
+        "providerHealth": {
+          "availability": "AVAILABLE",
+          "provider": "META_WHATSAPP",
+          "state": "UNKNOWN",
+          "stateChangedAt": "2026-11-01T00:00:00Z"
+        }
+      },
+      "cappedRetryAndExhaustedStale": {
+        "backlog": {
+          "availability": "AVAILABLE",
+          "pending": {"count": 1000, "capped": true},
+          "due": {"count": 1000, "capped": true},
+          "claimed": {"count": 7, "capped": false},
+          "expiredClaims": {"count": 3, "capped": false},
+          "retry": {"count": 41, "capped": false},
+          "exhausted": {"count": 6, "capped": false},
+          "oldestDueAgeSeconds": 93784
+        },
+        "lastRun": {"availability": "AVAILABLE", "state": "STALE"},
+        "providerHealth": {
+          "availability": "AVAILABLE",
+          "provider": "META_WHATSAPP",
+          "state": "DEGRADED",
+          "stateChangedAt": "2026-11-30T15:45:00Z"
+        }
+      },
+      "failedRunProviderUnavailable": {
+        "backlog": {
+          "availability": "AVAILABLE",
+          "pending": {"count": 3, "capped": false},
+          "due": {"count": 3, "capped": false},
+          "claimed": {"count": 0, "capped": false},
+          "expiredClaims": {"count": 0, "capped": false},
+          "retry": {"count": 4, "capped": false},
+          "exhausted": {"count": 2, "capped": false},
+          "oldestDueAgeSeconds": 75
+        },
+        "lastRun": {"availability": "AVAILABLE", "state": "FAILED"},
+        "providerHealth": {
+          "availability": "AVAILABLE",
+          "provider": "META_WHATSAPP",
+          "state": "UNAVAILABLE",
+          "stateChangedAt": "2026-12-01T08:30:59Z"
+        }
+      },
+      "schedulerDisabled": {
+        "backlog": {
+          "availability": "AVAILABLE",
+          "pending": {"count": 4, "capped": false},
+          "due": {"count": 0, "capped": false},
+          "claimed": {"count": 0, "capped": false},
+          "expiredClaims": {"count": 0, "capped": false},
+          "retry": {"count": 0, "capped": false},
+          "exhausted": {"count": 0, "capped": false},
+          "oldestDueAgeSeconds": null
+        },
+        "lastRun": {"availability": "AVAILABLE", "state": "DISABLED"},
+        "providerHealth": {
+          "availability": "AVAILABLE",
+          "provider": "META_WHATSAPP",
+          "state": "HEALTHY",
+          "stateChangedAt": "2026-11-30T14:02:11Z"
+        }
+      },
+      "everySectionUnavailable": {
+        "backlog": {"availability": "UNAVAILABLE"},
+        "lastRun": {"availability": "UNAVAILABLE"},
+        "providerHealth": {"availability": "UNAVAILABLE"}
+      },
+      "onlyBacklogUnavailable": {
+        "backlog": {"availability": "UNAVAILABLE"},
+        "lastRun": {"availability": "AVAILABLE", "state": "OK"},
+        "providerHealth": {
+          "availability": "AVAILABLE",
+          "provider": "META_WHATSAPP",
+          "state": "HEALTHY",
+          "stateChangedAt": "2026-11-30T14:02:11Z"
+        }
+      }
+    }
+  }
+}

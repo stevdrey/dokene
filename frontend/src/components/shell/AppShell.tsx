@@ -4,7 +4,7 @@ import { useTenant, formatTenantRole } from '../../features/tenants/TenantContex
 import { WorkspaceSelector } from './WorkspaceSelector';
 import './AppShell.css';
 
-export type ActiveTab = 'seguimientos' | 'clientes' | 'configuracion' | 'mas';
+export type ActiveTab = 'seguimientos' | 'clientes' | 'operacion' | 'configuracion' | 'mas';
 
 export interface AppShellProps {
   children?: React.ReactNode | ((activeTab: ActiveTab) => React.ReactNode);
@@ -157,6 +157,19 @@ export const AppShell: React.FC<AppShellProps> = ({
             <nav aria-label="Ajustes" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <button
                 type="button"
+                className={`nav-item ${activeTab === 'operacion' ? 'active' : ''}`}
+                aria-current={activeTab === 'operacion' ? 'page' : undefined}
+                onClick={() => setActiveTab('operacion')}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '18px' }}>
+                    monitor_heart
+                  </span>
+                  <span>Operación</span>
+                </div>
+              </button>
+              <button
+                type="button"
                 className={`nav-item ${activeTab === 'configuracion' ? 'active' : ''}`}
                 aria-current={activeTab === 'configuracion' ? 'page' : undefined}
                 onClick={() => setActiveTab('configuracion')}
@@ -236,6 +249,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>
             {activeTab === 'seguimientos' && 'Seguimientos'}
             {activeTab === 'clientes' && 'Clientes'}
+            {activeTab === 'operacion' && 'Operación'}
             {activeTab === 'configuracion' && 'Configuración'}
           </span>
         </div>
@@ -370,6 +384,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               {activeTab === 'seguimientos' && 'Seguimientos'}
               {activeTab === 'clientes' && 'Clientes'}
+              {activeTab === 'operacion' && 'Operación'}
               {activeTab === 'configuracion' && 'Configuración'}
               {activeTab === 'mas' && 'Más opciones'}
             </h1>
@@ -377,7 +392,37 @@ export const AppShell: React.FC<AppShellProps> = ({
               Espacio activo: <strong>{activeWorkspace?.displayName}</strong>
             </p>
             {activeTab === 'mas' && (
-              <div style={{ marginTop: '24px' }}>
+              <div style={{ marginTop: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <button
+                  type="button"
+                  aria-label="Abrir Operación"
+                  onClick={() => setActiveTab('operacion')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    padding: '12px 16px',
+                    minHeight: '44px',
+                    backgroundColor: 'var(--color-surface)',
+                    border: '1px solid var(--color-outline)',
+                    borderRadius: 'var(--radius-md)',
+                    color: 'var(--color-text-main)',
+                    fontSize: 'var(--font-size-body)',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    width: '100%',
+                    maxWidth: '400px',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '20px', color: 'var(--color-brand)' }}>
+                    monitor_heart
+                  </span>
+                  <span>Operación</span>
+                  <span className="material-symbols-outlined" aria-hidden="true" style={{ marginLeft: 'auto', fontSize: '18px', color: 'var(--color-text-muted)' }}>
+                    chevron_right
+                  </span>
+                </button>
                 <button
                   type="button"
                   aria-label="Abrir Configuración"
