@@ -79,7 +79,7 @@ export const FollowUpWorkbench: React.FC<FollowUpWorkbenchProps> = ({ onNavigate
     search: null,
     empty: null
   });
-  const loadMoreFocusRef = useRef<{ source: LoadMoreSource; newIds: string[] } | null>(null);
+  const loadMoreFocusRef = useRef<{ source: LoadMoreSource; newIds: string[]; armed: boolean } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -385,7 +385,7 @@ export const FollowUpWorkbench: React.FC<FollowUpWorkbenchProps> = ({ onNavigate
     if (!nextCursor || loadingMore || backgroundRefreshing) return;
     const activator = loadMoreButtonsRef.current[source];
     loadMoreFocusRef.current =
-      activator !== null && document.activeElement === activator ? { source, newIds: [] } : null;
+      activator !== null && document.activeElement === activator ? { source, newIds: [], armed: false } : null;
     const currentGeneration = requestGenerationRef.current;
     const currentFilter = activeFilter;
     const controller = new AbortController();
@@ -522,9 +522,15 @@ export const FollowUpWorkbench: React.FC<FollowUpWorkbenchProps> = ({ onNavigate
   // Restore focus after a page loaded from a focused "Cargar más": stay on that button while
   // pages remain (it keeps focus while loading, see Button), else go to the first newly loaded visible card, else back to the search box
   // (or the last card). Focus the operator moved elsewhere meanwhile is kept.
+  // Only a commit that shows the load arms the intent, so an effect still pending from a render
+  // before the click (e.g. a background refresh) cannot consume it while the button keeps focus.
   useEffect(() => {
     const pending = loadMoreFocusRef.current;
-    if (!pending || loadingMore) return;
+    if (loadingMore) {
+      if (pending) pending.armed = true;
+      return;
+    }
+    if (!pending?.armed) return;
     loadMoreFocusRef.current = null;
     if (!isFocusLost()) return;
     if (error) {
