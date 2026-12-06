@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { Profiler } from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { AiAssistantPanel } from '@/features/followups/components/AiAssistantPanel';
 import { followUpApi, InvalidAiResponseError } from '@/features/followups/api/followUpApi';
@@ -1241,7 +1242,16 @@ describe('AiAssistantPanel', () => {
     it("recovers focus when the next click lands before the previous outcome's passive effects ran", async () => {
       vi.spyOn(followUpApi, 'requestRecommendation').mockResolvedValue({ data: baseRec, version: 3 });
       vi.spyOn(followUpApi, 'requestDraft').mockResolvedValue({ data: noDraft, version: 3 });
-      renderPanel();
+      // Commits (layout phase) vs. commits whose passive effects already ran (passive phase). React
+      // supports `onCommit`/`onPostCommit` in development builds; @types/react does not declare them.
+      let commits = 0;
+      let postCommits = 0;
+      const commitPhases = { onCommit: () => (commits += 1), onPostCommit: () => (postCommits += 1) };
+      render(
+        <Profiler id="panel" onRender={() => undefined} {...commitPhases}>
+          <AiAssistantPanel customerId="c-1" policyVersion={3} canUseAi onRequestRefresh={vi.fn().mockResolvedValue(true)} />
+        </Profiler>
+      );
       await getRecommendation();
       activate('Generar borrador');
 
@@ -1266,6 +1276,10 @@ describe('AiAssistantPanel', () => {
         stall.disconnect();
         nowSpy.mockRestore();
       }
+      // Precondition: the click below lands while the result commit's passive effects are still
+      // pending. If this fails, the scheduling setup above no longer reproduces the CI interleaving
+      // and the test must be updated, rather than passing without exercising the race.
+      expect(postCommits).toBeLessThan(commits);
 
       activate('Regenerar borrador');
       await screen.findByRole('button', { name: 'Regenerar borrador' });

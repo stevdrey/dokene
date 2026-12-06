@@ -235,6 +235,9 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   // heading, instead of losing the operator's place. Focus moved elsewhere meanwhile is kept.
   // A queue refresh still in flight may remove this detail, so recovery waits for it to settle
   // (the workbench recovers focus if the detail is gone).
+  // Not `useSettleIntent`: that hook only hands an intent back when `busy` clears, but recovery
+  // also covers clicks that never make the panel busy (opening or cancelling a discard
+  // confirmation) and waits on `refreshPending` too. This must therefore stay a layout effect.
   const refreshPending = staleRefresh === 'pending' || assistant.ineligibleRefresh === 'pending';
   useLayoutEffect(() => {
     awaitingOutcomeRef.current = busy || refreshPending;
