@@ -739,6 +739,62 @@ describe('FollowUpWorkbench', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: 'Cargar más páginas' })).toHaveFocus());
     });
 
+    it('keeps the intent of a click that lands before the previous render\'s passive effects ran', async () => {
+      const page2 = deferredPage();
+      const newMatch = { ...mockItems[1], customerId: 'cust-3', displayName: 'Valentina Rojas' };
+      vi.spyOn(followUpApi, 'getFollowUpQueue')
+        .mockResolvedValueOnce({ items: [mockItems[0]], nextCursor: 'cursor-page-2' })
+        .mockImplementationOnce(() => page2.promise as any);
+
+      // Clicks "Cargar más páginas" from the layout phase of the next commit, i.e. after that commit
+      // changed `filteredItems` but before its passive effects (the focus restore among them) ran.
+      let clickInCommit = false;
+      let commits = 0;
+      let postCommits = 0;
+      let pendingAtClick: boolean | null = null;
+      const commitPhases = {
+        onCommit: () => {
+          commits += 1;
+          if (!clickInCommit) return;
+          clickInCommit = false;
+          pendingAtClick = postCommits < commits;
+          screen.getByRole('button', { name: 'Cargar más páginas' }).click();
+        },
+        onPostCommit: () => {
+          postCommits += 1;
+        }
+      };
+      const { container } = render(
+        // React supports `onCommit`/`onPostCommit` in development builds; @types/react does not declare them.
+        <React.Profiler id="workbench" onRender={() => undefined} {...commitPhases}>
+          <FollowUpWorkbench onNavigateToCustomer={onNavigateToCustomer} />
+        </React.Profiler>
+      );
+      await screen.findByRole('button', { name: 'Cargar más seguimientos' });
+      const searchInput = screen.getByPlaceholderText('Buscar por nombre o teléfono...');
+      fireEvent.change(searchInput, { target: { value: 'Valentina' } });
+      const loadMorePages = await screen.findByRole('button', { name: 'Cargar más páginas' });
+      loadMorePages.focus();
+
+      // Refining the search commits a new `filteredItems` (as a background refresh would).
+      clickInCommit = true;
+      fireEvent.change(searchInput, { target: { value: 'Valentin' } });
+      // Precondition: the click ran while that commit's passive effects were still pending.
+      expect(pendingAtClick).toBe(true);
+      expect(loadMorePages).toHaveTextContent('Cargando...');
+      expect(loadMorePages).toHaveFocus();
+
+      await act(async () => {
+        page2.resolve({ items: [newMatch], nextCursor: null });
+      });
+
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Cargar más páginas' })).not.toBeInTheDocument()
+      );
+      await waitFor(() => expect(container.querySelector('[data-customer-id="cust-3"]')).toHaveFocus());
+      expect(document.activeElement).not.toBe(document.body);
+    });
+
     it('does not move focus for a page superseded by a queue reload', async () => {
       const page2 = deferredPage();
       vi.spyOn(followUpApi, 'getFollowUpQueue')
