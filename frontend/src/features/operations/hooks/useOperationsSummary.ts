@@ -8,6 +8,7 @@ import {
   getFriendlyErrorMessage
 } from '@/shared/api/httpClient';
 import { operationsApi } from '../api/operationsApi';
+import { runAtDeadline } from '../utils/deadlineTimer';
 import type { OperationsSummary } from '../types';
 
 export type Failure =
@@ -67,22 +68,27 @@ export function useOperationsSummary(): OperationsSummaryHandle {
   const sessionEnded = useRef(false);
   const [coolingDown, setCoolingDown] = useState(false);
   const coolingDownRef = useRef(false);
-  const cooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelCooldown = useRef<(() => void) | null>(null);
+  // A request is in flight: a second activation (a repeated click or key press) starts nothing.
+  const inFlight = useRef(false);
 
+  // Ends only when the full Retry-After has passed, however long: the wait is scheduled in bounded chunks.
   const startCooldown = useCallback((seconds: number) => {
-    if (cooldownTimer.current !== null) clearTimeout(cooldownTimer.current);
+    cancelCooldown.current?.();
     coolingDownRef.current = true;
     setCoolingDown(true);
-    cooldownTimer.current = setTimeout(() => {
-      cooldownTimer.current = null;
+    cancelCooldown.current = runAtDeadline(Date.now() + seconds * 1000, () => {
+      cancelCooldown.current = null;
       coolingDownRef.current = false;
       setCoolingDown(false);
-    }, seconds * 1000);
+    });
   }, []);
 
   const refresh = useCallback(() => {
     const controller = controllerRef.current;
     if (!controller || controller.signal.aborted || sessionEnded.current || coolingDownRef.current) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     const current = ++seq.current;
     setState((previous) =>
       previous.kind === 'ready' ? { ...previous, refreshing: true, refreshFailure: null } : { kind: 'loading' }
@@ -90,6 +96,7 @@ export function useOperationsSummary(): OperationsSummaryHandle {
     operationsApi.getSummary(controller.signal).then(
       (summary) => {
         if (current !== seq.current || controller.signal.aborted) return;
+        inFlight.current = false;
         setState((previous) => ({
           kind: 'ready',
           summary,
@@ -100,7 +107,9 @@ export function useOperationsSummary(): OperationsSummaryHandle {
         }));
       },
       (error: unknown) => {
-        if (current !== seq.current || controller.signal.aborted || isAbort(error)) return;
+        if (current !== seq.current || controller.signal.aborted) return;
+        inFlight.current = false;
+        if (isAbort(error)) return;
         if (endsSession(error)) {
           sessionEnded.current = true;
           controller.abort();
@@ -124,10 +133,13 @@ export function useOperationsSummary(): OperationsSummaryHandle {
   useEffect(() => {
     const controller = new AbortController();
     controllerRef.current = controller;
+    // A request of an aborted earlier mount never settles here, so its flag must not block this mount.
+    inFlight.current = false;
     refresh();
     return () => {
       controller.abort();
-      if (cooldownTimer.current !== null) clearTimeout(cooldownTimer.current);
+      cancelCooldown.current?.();
+      cancelCooldown.current = null;
     };
   }, [refresh]);
 

@@ -76,6 +76,17 @@ const lastRun = () => region('Última ejecución del programador');
 const provider = () => region('Estado del proveedor de mensajería');
 const refreshButton = () => screen.getByRole('button', { name: /^Actualiza/ });
 
+/** Busy or cooling down: still focusable (never natively disabled), announced and ignored as aria-disabled. */
+function expectBlocked(button: HTMLElement) {
+  expect(button).not.toBeDisabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+}
+
+function expectActive(button: HTMLElement) {
+  expect(button).not.toBeDisabled();
+  expect(button).not.toHaveAttribute('aria-disabled');
+}
+
 function countOf(label: string): string {
   const term = within(backlog()).getByText(label, { selector: 'dt' });
   return within(term.parentElement as HTMLElement).getByText((_, element) =>
@@ -101,7 +112,7 @@ describe('OperationsDashboard', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Operación' })).toBeInTheDocument();
     expect(screen.getByText('Cargando el estado de la operación…')).toBeInTheDocument();
-    expect(refreshButton()).toBeDisabled();
+    expectBlocked(refreshButton());
 
     await act(async () => reply.resolve(ok('healthyWithBacklog')));
     await screen.findByRole('region', { name: 'Cola de seguimientos' });
@@ -117,6 +128,8 @@ describe('OperationsDashboard', () => {
     expect(within(backlog()).queryByText(/agotaron sus intentos/)).not.toBeInTheDocument();
 
     expect(within(lastRun()).getByText('Funcionando')).toBeInTheDocument();
+    expect(within(lastRun()).getByText('Se registró una ejecución reciente del programador.')).toBeInTheDocument();
+    expect(lastRun()).not.toHaveTextContent(/terminó correctamente/);
     expect(within(lastRun()).getByText(/no se muestra/)).toBeInTheDocument();
     expect(within(provider()).getByText('WhatsApp (Meta)')).toBeInTheDocument();
     expect(within(provider()).getByText('Operativo')).toBeInTheDocument();
@@ -124,7 +137,7 @@ describe('OperationsDashboard', () => {
       'dateTime',
       '2026-11-30T14:02:11Z'
     );
-    expect(refreshButton()).toBeEnabled();
+    expectActive(refreshButton());
     expect(calls).toEqual([expect.objectContaining({ tenant: 'tenant-a' })]);
   });
 
@@ -137,6 +150,13 @@ describe('OperationsDashboard', () => {
     expect(within(lastRun()).getByText('Nunca ejecutado')).toBeInTheDocument();
     expect(within(provider()).getByText('Desconocido')).toBeInTheDocument();
     expect(within(provider()).getByText(/no se puede confirmar/)).toBeInTheDocument();
+    // The stored transition time, labelled as such: it is not claimed as the moment UNKNOWN began.
+    expect(within(provider()).getByText(/Último cambio de estado registrado:/)).toBeInTheDocument();
+    expect(within(provider()).getByText((_, el) => el?.tagName === 'TIME')).toHaveAttribute(
+      'dateTime',
+      '2026-11-01T00:00:00Z'
+    );
+    expect(provider()).not.toHaveTextContent(/Desde/);
   });
 
   it('shows capped counts, retry, exhaustion, expired claims, a stale run and a degraded provider', async () => {
@@ -161,7 +181,10 @@ describe('OperationsDashboard', () => {
 
     expect(await screen.findByText('Con fallos')).toBeInTheDocument();
     expect(within(provider()).getByText('No disponible')).toBeInTheDocument();
-    expect(within(provider()).getByText(/Los envíos están en pausa/)).toBeInTheDocument();
+    const unavailable = within(provider()).getByText(/presenta problemas de disponibilidad/);
+    expect(unavailable).toHaveTextContent('Los envíos pueden estar temporalmente restringidos según la configuración del servicio.');
+    // Mode neutral (ADR 0038): neither a universal pause nor an automatic recheck is promised.
+    expect(provider()).not.toHaveTextContent(/pausa|automáticamente|volverá a comprobar/);
     expect(within(backlog()).getByText(/2 seguimiento\(s\) agotaron sus intentos/)).toBeInTheDocument();
   });
 
@@ -255,17 +278,31 @@ describe('OperationsDashboard', () => {
 
       const alert = await screen.findByRole('alert');
       const retry = within(alert).getByRole('button', { name: 'Reintentar' });
-      expect(retry).toBeDisabled();
-      expect(refreshButton()).toBeDisabled();
+      expectBlocked(retry);
+      expectBlocked(refreshButton());
       fireEvent.click(retry);
       fireEvent.click(refreshButton());
       expect(calls).toHaveLength(1);
 
-      await waitFor(() => expect(retry).toBeEnabled(), { timeout: 2500 });
-      expect(refreshButton()).toBeEnabled();
+      await waitFor(() => expectActive(retry), { timeout: 2500 });
+      expectActive(refreshButton());
       fireEvent.click(retry);
       expect(await screen.findByText('Funcionando')).toBeInTheDocument();
       expect(calls).toHaveLength(2);
+    });
+
+    it('keeps an oversized Retry-After blocking instead of letting the timer overflow', async () => {
+      installServer({ status: 429, headers: { 'Retry-After': '999999999' } }, ok('healthyWithBacklog'));
+      renderDashboard();
+
+      const retry = within(await screen.findByRole('alert')).getByRole('button', { name: 'Reintentar' });
+      // A single setTimeout of 999999999 s would overflow and fire at once; the bounded timer keeps waiting.
+      await act(async () => {
+        await new Promise((settle) => setTimeout(settle, 50));
+      });
+      expectBlocked(retry);
+      fireEvent.click(retry);
+      expect(calls).toHaveLength(1);
     });
 
     it('keeps a refresh 429 cooldown on the header button while showing the old data', async () => {
@@ -275,7 +312,7 @@ describe('OperationsDashboard', () => {
 
       fireEvent.click(refreshButton());
       expect(await screen.findByRole('alert')).toHaveTextContent('Espera 30 s');
-      expect(refreshButton()).toBeDisabled();
+      expectBlocked(refreshButton());
       fireEvent.click(refreshButton());
       expect(calls).toHaveLength(2);
       expect(screen.getByText('Funcionando')).toBeInTheDocument();
@@ -327,7 +364,7 @@ describe('OperationsDashboard', () => {
       expect(screen.getByRole('status')).toHaveTextContent('');
 
       fireEvent.click(refreshButton());
-      expect(refreshButton()).toBeDisabled();
+      expectBlocked(refreshButton());
       expect(refreshButton()).toHaveTextContent('Actualizando…');
       fireEvent.click(refreshButton());
       expect(calls).toHaveLength(2);
@@ -335,7 +372,7 @@ describe('OperationsDashboard', () => {
       await act(async () => second.resolve(ok('failedRunProviderUnavailable')));
       expect(await screen.findByText('Con fallos')).toBeInTheDocument();
       expect(screen.getByRole('status')).toHaveTextContent(/Estado de la operación actualizado/);
-      expect(refreshButton()).toBeEnabled();
+      expectActive(refreshButton());
     });
 
     it('keeps the previous data with a warning when a refresh fails', async () => {
@@ -402,6 +439,96 @@ describe('OperationsDashboard', () => {
 
       await act(async () => second.resolve(ok('schedulerDisabled')));
       expect(await screen.findByText('Desactivado')).toBeInTheDocument();
+    });
+  });
+
+  describe('keyboard focus', () => {
+    const heading = () => screen.getByRole('heading', { level: 1, name: 'Operación' });
+
+    it('keeps focus on the refresh control through loading and success, ignoring repeated activation', async () => {
+      const second = deferred();
+      installServer(ok('healthyWithBacklog'), second);
+      renderDashboard();
+      await screen.findByText('Funcionando');
+
+      refreshButton().focus();
+      fireEvent.click(refreshButton());
+      expectBlocked(refreshButton());
+      expect(refreshButton()).toHaveFocus();
+      fireEvent.click(refreshButton());
+      fireEvent.click(refreshButton());
+      expect(calls).toHaveLength(2);
+
+      await act(async () => second.resolve(ok('schedulerDisabled')));
+      await screen.findByText('Desactivado');
+      expect(refreshButton()).toHaveFocus();
+      expectActive(refreshButton());
+    });
+
+    it('keeps focus on the refresh control when a refresh is rate limited', async () => {
+      installServer(ok('healthyWithBacklog'), { status: 429, headers: { 'Retry-After': '30' } });
+      renderDashboard();
+      await screen.findByText('Funcionando');
+
+      refreshButton().focus();
+      fireEvent.click(refreshButton());
+      await screen.findByRole('alert');
+      expect(refreshButton()).toHaveFocus();
+      expectBlocked(refreshButton());
+    });
+
+    it('moves focus to the refresh control when the activated Reintentar is removed', async () => {
+      const second = deferred();
+      installServer({ status: 503 }, second);
+      renderDashboard();
+      const retry = within(await screen.findByRole('alert')).getByRole('button', { name: 'Reintentar' });
+
+      retry.focus();
+      fireEvent.click(retry);
+      expect(retry).not.toBeInTheDocument();
+      expect(refreshButton()).toHaveFocus();
+      expectBlocked(refreshButton());
+
+      await act(async () => second.resolve(ok('healthyWithBacklog')));
+      await screen.findByText('Funcionando');
+      expect(refreshButton()).toHaveFocus();
+    });
+
+    it('moves focus to the page heading when a refresh is denied, with no retry left', async () => {
+      const second = deferred();
+      installServer(ok('healthyWithBacklog'), second);
+      renderDashboard();
+      await screen.findByText('Funcionando');
+
+      refreshButton().focus();
+      fireEvent.click(refreshButton());
+      await act(async () => second.resolve({ status: 403 }));
+      await screen.findByText(/No tienes permiso/);
+
+      expect(heading()).toHaveFocus();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(calls).toHaveLength(2);
+    });
+
+    it('keeps focus the operator moved elsewhere while the refresh was in flight', async () => {
+      const second = deferred();
+      installServer(ok('healthyWithBacklog'), second);
+      renderDashboard();
+      await screen.findByText('Funcionando');
+      const elsewhere = document.createElement('button');
+      elsewhere.textContent = 'Otro control';
+      document.body.append(elsewhere);
+      try {
+        refreshButton().focus();
+        fireEvent.click(refreshButton());
+        elsewhere.focus();
+        await act(async () => second.resolve({ status: 403 }));
+        await screen.findByText(/No tienes permiso/);
+
+        expect(elsewhere).toHaveFocus();
+      } finally {
+        elsewhere.remove();
+      }
     });
   });
 

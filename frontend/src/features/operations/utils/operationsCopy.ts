@@ -41,7 +41,9 @@ export const COPY = {
   lastRunHeading: 'Última ejecución del programador',
   lastRunPrivacy: 'La hora exacta no se muestra porque el programador es compartido entre espacios de trabajo.',
   providerHeading: 'Estado del proveedor de mensajería',
-  providerSince: 'Desde'
+  // The stored time of the last recorded transition: an effective UNKNOWN read from a stale row keeps the earlier
+  // time, so it is not necessarily when the shown state began.
+  providerLastChange: 'Último cambio de estado registrado:'
 } as const;
 
 export const BACKLOG_ROWS: ReadonlyArray<{ key: Exclude<keyof Backlog, 'oldestDueAgeSeconds'>; label: string; hint: string }> = [
@@ -54,7 +56,8 @@ export const BACKLOG_ROWS: ReadonlyArray<{ key: Exclude<keyof Backlog, 'oldestDu
 ];
 
 export const LAST_RUN_COPY: Record<LastRunState, StateCopy> = {
-  OK: { label: 'Funcionando', tone: 'success', description: 'La última ejecución terminó correctamente.' },
+  // RAN may include a cut short tick or failed tenants (ADR 0042 §7), which the response withholds.
+  OK: { label: 'Funcionando', tone: 'success', description: 'Se registró una ejecución reciente del programador.' },
   FAILED: {
     label: 'Con fallos',
     tone: 'error',
@@ -84,7 +87,10 @@ export const PROVIDER_COPY: Record<ProviderHealthState, StateCopy> = {
   UNAVAILABLE: {
     label: 'No disponible',
     tone: 'error',
-    description: 'Los envíos están en pausa; el sistema volverá a comprobar el proveedor automáticamente.'
+    // Mode neutral (ADR 0038): in observe mode nothing is refused, and in enforce mode recovery probes ride on eligible
+    // sends, not on a background loop, so the copy promises neither a pause nor an automatic recheck.
+    description:
+      'El proveedor presenta problemas de disponibilidad. Los envíos pueden estar temporalmente restringidos según la configuración del servicio.'
   },
   UNKNOWN: {
     label: 'Desconocido',

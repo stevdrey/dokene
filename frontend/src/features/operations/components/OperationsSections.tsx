@@ -131,7 +131,7 @@ export function ProviderHealthCard({ section }: { section: Section<ProviderHealt
           <p className="operations-card__provider">{PROVIDER_NAMES[section.value.provider]}</p>
           <StateSummary copy={PROVIDER_COPY[section.value.state]} />
           <p className="operations-card__note">
-            {COPY.providerSince}{' '}
+            {COPY.providerLastChange}{' '}
             <time dateTime={section.value.stateChangedAt}>{formatInstant(section.value.stateChangedAt)}</time>
           </p>
         </>
