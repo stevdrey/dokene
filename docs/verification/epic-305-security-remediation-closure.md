@@ -54,9 +54,25 @@ Each observation now has a disposition in the [Informational table](../security/
 
 - **Fixed:** I1 (#322) and I3 (#428).
 - **Partly addressed, rest accepted:** I6. HSTS now follows the configured public origin (#318).
-- **Accepted:** I2, I4, I5, I7, I8, I9, I10 and I11. Each row states why. I5 is guarded by `TenantScopeExemptPrefixCoverageTest`, added with this record: it fails the build when a production controller maps a route under an exempt prefix.
+- **Accepted:** I2, I4, I5, I7, I8, I9, I10 and I11. Each row states why. I5 is guarded by `TenantScopeExemptPrefixCoverageTest`, added with this record: it fails the build when a production controller has a mapping that may resolve under an exempt prefix, including parameterized, wildcard and placeholder patterns.
 
 No observation is presented there as a confirmed vulnerability.
+
+### Reopen triggers for the accepted observations
+
+Each acceptance holds under the assumptions its row states. Review the observation before the 2027-03-31 review date when its trigger occurs.
+
+| # | Reopen when |
+| --- | --- |
+| I2 | AI output gains any authority to act without human approval, or the deterministic action gate, the approval step or a send guard is changed or bypassed; or prompt assembly stops escaping `<` and `>`. |
+| I4 | The webhook verify response changes content type, loses `X-Content-Type-Options: nosniff`, is served through a path that adds HTML rendering, or the provider documents a challenge format that allows a stricter rule. |
+| I5 | `TenantScopeExemptPrefixCoverageTest` fails, is changed to allow a route, or a prefix is added to or removed from `TenantScopedRequestMatcher`. |
+| I6 | Session theft or session sprawl per identity is observed, a deployment needs a session-count policy, or the session store, cookie attributes or HSTS rule change. |
+| I7 | Signature verification moves out of PostgreSQL or becomes reachable with attacker-controlled timing at a finer resolution, for example a function exposed directly to clients. |
+| I8 | Any role used by the backend gains `TEMPORARY` or `CREATE` on the database, or a `SECURITY DEFINER` function is added with a different `search_path`. |
+| I9 | The webhook inbox retention drops below 8 days, the provider retry window grows beyond the retention, or an out-of-order event can change state. |
+| I10 | The backend runs more than one instance in a deployment, or a limiter's per-instance bound is relied on as a global limit. |
+| I11 | Lockouts are used for abuse against real users, the deployment moves to a different identity provider policy, or a requirement asks for lockout without denial of service. |
 
 ## Integrated verification
 
@@ -91,6 +107,6 @@ Owner: the repository maintainer (`stevdrey`). Review date: 2027-03-31, or earli
 | The backend image ships a vendor-fixed JRE archive on amd64 instead of the official image, keeps the old JRE in a lower layer, and runs the unfixed official JRE with the mitigation flag on arm64 | [java4shell-cve-2026-114938.md](../security/java4shell-cve-2026-114938.md#residual-risk-and-follow-ups), [#432](https://github.com/stevdrey/dokene/issues/432) | Official `eclipse-temurin:27-*` images at 27.0.1.1 or later for both platforms; #432 does the bump |
 | CodeQL compiles Java with `--release 26` | [java4shell-cve-2026-114938.md](../security/java4shell-cve-2026-114938.md#residual-risk-and-follow-ups) | CodeQL supports Java 27 |
 | Residuals of the fixes themselves: per-instance in-memory budgets, the backend holding the signing key, the SPA local logout, edge slots held by slow uploads, among others | [threat-model.md](../security/threat-model.md), ADRs 0003 and 0007, each verification record | The trigger each one states |
-| Informational observations I2, I4 to I11 | [audit Informational table](../security/security-audit-2026-11-02.md#informational) | The condition each row states |
+| Informational observations I2, I4 to I11 | [audit Informational table](../security/security-audit-2026-11-02.md#informational) | The [reopen triggers](#reopen-triggers-for-the-accepted-observations) above |
 
 [#432](https://github.com/stevdrey/dokene/issues/432) stays open as a follow-up outside this epic: it waits on a third-party release, and the mitigation it would retire is in force.
