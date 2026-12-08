@@ -17,3 +17,13 @@ c492962f8a47a4268e6ca1da2c9218eb8dce4a74:scripts/tests/dev-env-smoke.sh:generic-
 # False positives in the first commit of PR #423: superseded-run file names ("reg0N-api-attempt1.txt") in the suite #340 bundle builder; no secret.
 7ad21bb6108c42619d6b8e1de08f349d18bb826a:docs/verification/issue-340-evidence/scripts/build-outputs340.py:generic-api-key:14
 7ad21bb6108c42619d6b8e1de08f349d18bb826a:docs/verification/issue-340-evidence/scripts/build-outputs340.py:generic-api-key:15
+
+# Issue 140: fixed idempotency keys, not authentication credentials.
+38b5cb94d93fc4ab7bc9869eeee55dca7e61474c:docs/verification/phase-3-evidence/scripts/send140en.py:generic-api-key:15
+38b5cb94d93fc4ab7bc9869eeee55dca7e61474c:docs/verification/phase-3-evidence/scripts/send140.py:generic-api-key:15
+# Issue 123: synthetic retry evidence repeats the same idempotency UUID.
+eada825ed7fe08e05c846c0ad732ed9f57c16f3a:docs/verification/issue-123-evidence/outputs/res08ui.txt:generic-api-key:13
+eada825ed7fe08e05c846c0ad732ed9f57c16f3a:docs/verification/issue-123-evidence/outputs/res08ui.txt:generic-api-key:14
+# Issue 121: runtime CSRF lookup and synthetic key-shaped stub payload, not committed credentials.
+f30c7320a2613cb34de919e82ffcb1eab366656f:docs/verification/issue-121-evidence/scripts/sec121-a.sh:curl-auth-header:25
+f30c7320a2613cb34de919e82ffcb1eab366656f:docs/verification/issue-121-evidence/scripts/sec121-e.sh:generic-api-key:24
