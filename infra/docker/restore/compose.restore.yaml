@@ -6,6 +6,9 @@
 # environment, so a restored database can never run with the scheduler, outbound sending, dispatch recovery or the
 # webhook inbox on.
 #
+# The image tags keep a restore project apart from the development stack, which builds and runs
+# `dokene-backend:local` and `dokene-keycloak:local` from what may be another tree (issue 516).
+#
 # The project network is internal, so nothing in a restore project can reach a provider or any other outside host
 # even if one of those switches is renamed. The label on the volume is what `teardown` asks for before it deletes.
 services:
@@ -13,11 +16,15 @@ services:
     ports: !reset []
   keycloak:
     ports: !reset []
+    image: dokene-keycloak:restore
   oidc-bridge:
     ports: !reset []
   frontend:
     ports: !reset []
+  migrate:
+    image: dokene-backend:restore
   backend:
+    image: dokene-backend:restore
     environment:
       DOKENE_FOLLOW_UP_SCHEDULER_ENABLED: "false"
       DOKENE_MESSAGING_OUTBOUND_ENABLED: "false"
