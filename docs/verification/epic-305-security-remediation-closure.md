@@ -12,7 +12,7 @@ This record is sanitized, in line with the disclosure policy in `SECURITY.md`. I
 
 ## Findings and their fixes
 
-Each finding was rechecked against the code of its time before its fix, as its issue records. Each issue below is closed as completed, and its PR is merged into `main`.
+This record does not repeat the reconciliation of each finding against the audit and the code of its time: each issue and its verification record carry it. Each issue below is closed as completed, and its PR is merged into `main`.
 
 | Finding | Issue | PR | Verification record |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ Each observation now has a disposition in the [Informational table](../security/
 
 - **Fixed:** I1 (#322) and I3 (#428).
 - **Partly addressed, rest accepted:** I6. HSTS now follows the configured public origin (#318).
-- **Accepted:** I2, I4, I5 (with a review rule for new routes), I7, I8, I9, I10 and I11. Each row states why.
+- **Accepted:** I2, I4, I5, I7, I8, I9, I10 and I11. Each row states why. I5 is guarded by `TenantScopeExemptPrefixCoverageTest`, added with this record: it fails the build when a production controller maps a route under an exempt prefix.
 
 No observation is presented there as a confirmed vulnerability.
 
@@ -71,7 +71,7 @@ Run on 2026-12-08 against the tree of `main` at `57cd66ed`, on Linux x86-64 with
 | `scripts/check-image-pins.sh`, `scripts/check-workflow-pins.sh` | local | Passed |
 | `scripts/check-java4shell-runtime.sh` on the local JDK | local | `PATCHED` |
 
-The backend and frontend CI workflows run only when their paths change, so the push of `57cd66ed` did not run them. The local runs above cover that tree.
+The backend and frontend CI workflows run only when their paths change, so the push of `57cd66ed` did not run them. The local runs above cover that tree. Later commits on `main`, from `64fcbece` (#538) onward, are not covered by this verification; the test added with this record runs in the PR's own CI.
 
 Not covered here:
 
@@ -81,7 +81,7 @@ Not covered here:
 
 ## Accepted residual risks
 
-Owner: the repository maintainer (`stevdrey`). Review date: 2027-03-31, or earlier when a trigger below occurs. Every item stays documented where it is enforced.
+Owner: the repository maintainer (`stevdrey`). Review date: 2027-03-31, or earlier when a trigger below occurs. The maintainer confirmed both on 2026-12-08, in the review of PR #540. Every item stays documented where it is enforced.
 
 | Risk | Where it is documented | Trigger to reopen |
 | --- | --- | --- |
