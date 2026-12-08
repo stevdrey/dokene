@@ -94,8 +94,8 @@ jobs:
 
   backup-restore-rehearsal:
     runs-on: ubuntu-latest
-    # The rehearsal builds the backend image for the migrate job, which takes most of the time.
-    timeout-minutes: 30
+    # The rehearsal builds the backend and keycloak images and starts the whole backend, which takes most of the time.
+    timeout-minutes: 45
     env:
       # A release at least seven days old, per docs/security/build-input-pinning.md (Downloaded archives).
       AGE_VERSION: v1.3.2

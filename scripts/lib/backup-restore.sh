@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# ABOUTME: Shared helpers for scripts/backup-restore.sh (issue 467): private files, checksums, compose calls for an
-# ABOUTME: isolated restore project, the snapshot session of a backup and the catalog queries it seals.
+# ABOUTME: Shared helpers for scripts/backup-restore.sh (issue 467): private files, checksums, compose calls, the
+# ABOUTME: snapshot session of a backup, validation of a backup, and the catalog, isolation and reconcile queries.
 #
 # Source it from a script that has set BR_ROOT_DIR (the repository root). Nothing here prints a row, a key or a
 # password: standard output carries ids, counts and JSON catalogs only, messages go to standard error.
@@ -10,6 +10,7 @@ BR_EXIT_INVALID=3    # the backup is not valid
 BR_EXIT_EXISTS=4     # the target already has a database volume
 BR_EXIT_CHECK=5      # a check on the restored data failed
 BR_EXIT_RESTORE=6    # pg_restore, the migrate job or the backend failed
+BR_EXIT_ITEMS=10     # reconcile found items a person must settle
 
 BR_STATE_ROOT="$BR_ROOT_DIR/.restore"
 BR_RESTORE_OVERRIDE="$BR_ROOT_DIR/infra/docker/restore/compose.restore.yaml"
@@ -17,8 +18,13 @@ BR_BACKUP_ID_PATTERN='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7}$'
 BR_EXCLUDED_TABLE='dokene.tenant_context_signing_keys'
 # The label compose.restore.yaml puts on the database volume; teardown deletes no volume without it.
 BR_RESTORE_LABEL='io.dokene.restore=true'
-# Seconds one catalog query of the snapshot session may take before the backup gives up.
+# Seconds one catalog query of the snapshot session may take before the backup gives up; cmd_backup sets it from
+# DOKENE_BACKUP_QUERY_TIMEOUT_SECONDS.
 BR_QUERY_TIMEOUT=120
+BR_RUNTIME_ROLE='dokene_runtime'
+BR_MIGRATION_DIR="$BR_ROOT_DIR/backend/src/main/resources/db/migration"
+# The steps of an isolated restore, in order. promote runs all but the last.
+BR_RESTORE_STEP_NAMES='validate create-target pg-restore compare migrate invariants isolation reconcile backend'
 
 BR_TMP=""
 BR_SNAP_PID=""
@@ -27,6 +33,12 @@ BR_SNAP_OUT=""
 BR_PARTIAL_FILES=()
 BR_LOCK_DIR=""
 BR_CLEANUP_PROJECTS=()
+BR_CLEANUP_VOLUMES=()
+# A project run with a caller's env file (promote, and check or reconcile given --env-file); see br_compose.
+BR_CALLER_PROJECT=""
+BR_CALLER_ENV_FILE=""
+BR_CALLER_SECRETS_DIR=""
+BR_CALLER_COMPOSE_FILES=()
 
 br_log() { printf '%s\n' "$*" >&2; }
 br_die() { local code="$1"; shift; printf 'backup-restore: %s\n' "$*" >&2; exit "$code"; }
@@ -73,7 +85,7 @@ br_private_tmp() {
 # rehearsal projects and the private temporary directory. It does not use scripts/lib/private-temp.sh, which refuses
 # to share the exit traps.
 br_cleanup() {
-    local status=$? project
+    local status=$? project volume
     trap - EXIT
     [ -n "$BR_SNAP_PID" ] && kill "$BR_SNAP_PID" 2>/dev/null
     [ "${#BR_PARTIAL_FILES[@]}" -gt 0 ] && rm -f -- "${BR_PARTIAL_FILES[@]}"
@@ -81,6 +93,9 @@ br_cleanup() {
     [ -n "$BR_LOCK_DIR" ] && rmdir -- "$BR_LOCK_DIR" "$BR_STATE_ROOT" 2>/dev/null
     for project in ${BR_CLEANUP_PROJECTS[@]+"${BR_CLEANUP_PROJECTS[@]}"}; do
         br_teardown_project "$project" >/dev/null 2>&1
+    done
+    for volume in ${BR_CLEANUP_VOLUMES[@]+"${BR_CLEANUP_VOLUMES[@]}"}; do
+        docker volume rm "$volume" >/dev/null 2>&1
     done
     [ -n "$BR_TMP" ] && rm -rf -- "$BR_TMP"
     exit "$status"
@@ -128,12 +143,32 @@ br_compose_isolated() {
         -f "$BR_ROOT_DIR/compose.yaml" -f "$BR_RESTORE_OVERRIDE" "$@"
 }
 
-# br_compose PROJECT ARGS...: PROJECT is a project this script created (it has a state directory), another project
-# name, or empty for the development project of this checkout, which reads .env the way dev-env.sh does.
+# br_compose_caller ARGS...: a compose call for the project named in BR_CALLER_PROJECT, with the caller's own env file
+# and secrets directory: compose.yaml, then each file of BR_CALLER_COMPOSE_FILES in the order given. The restore
+# override is not added, so the real ports apply unless the caller passed it. The same variables are removed from the
+# call's environment as for an isolated project.
+br_compose_caller() {
+    local name file
+    local -a clean=() files=(-f "$BR_ROOT_DIR/compose.yaml")
+    while IFS= read -r name; do
+        clean+=(-u "$name")
+    done < <(compgen -e | grep -E '^(DOKENE_|KC_|KEYCLOAK_|SPRING_|SERVER_|COMPOSE_)')
+    for file in ${BR_CALLER_COMPOSE_FILES[@]+"${BR_CALLER_COMPOSE_FILES[@]}"}; do
+        files+=(-f "$file")
+    done
+    env ${clean[@]+"${clean[@]}"} DOKENE_SECRETS_DIR="$BR_CALLER_SECRETS_DIR" \
+        docker compose -p "$BR_CALLER_PROJECT" --env-file "$BR_CALLER_ENV_FILE" "${files[@]}" "$@"
+}
+
+# br_compose PROJECT ARGS...: PROJECT is the project given with a caller's env file, a project this script created (it
+# has a state directory), another project name, or empty for the development project of this checkout, which reads
+# .env the way dev-env.sh does.
 br_compose() {
     local project="$1"
     shift
-    if [ -n "$project" ] && [ -f "$BR_STATE_ROOT/$project/restore.env" ]; then
+    if [ -n "$project" ] && [ "$project" = "$BR_CALLER_PROJECT" ]; then
+        br_compose_caller "$@"
+    elif [ -n "$project" ] && [ -f "$BR_STATE_ROOT/$project/restore.env" ]; then
         br_compose_isolated "$project" "$BR_STATE_ROOT/$project" "$@"
     elif [ -n "$project" ]; then
         ( cd "$BR_ROOT_DIR" && docker compose -p "$project" "$@" )
@@ -172,7 +207,7 @@ br_generate_state() {
     printf '%s' "$signing_key" | br_write_private "$state/secrets/DOKENE_TENANT_CONTEXT_SIGNING_KEY" 444
 }
 
-# br_lock_project PROJECT: makes this run the only restore into PROJECT until it exits. Two restores that both saw
+# br_lock_project PROJECT: makes this run the only restore, promote or teardown of PROJECT until it exits. Two restores that both saw
 # "no volume" would otherwise replace each other's state and import into the same database. Creating a directory
 # either succeeds or fails as one step, which is what makes it a lock. Returns 2 when another run holds it.
 br_lock_project() {
@@ -219,6 +254,32 @@ br_psql() {
     # shellcheck disable=SC2016 # expanded by the shell in the container
     br_compose "$project" exec -T postgres \
         sh -c 'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh "$@"
+}
+
+# br_psql_runtime PROJECT: the same, as the runtime role, which row level security applies to. The socket trusts local
+# connections, so no password is needed; the role's default database does not exist, so the name is always given.
+br_psql_runtime() {
+    local project="$1"
+    shift
+    # shellcheck disable=SC2016 # expanded by the shell in the container
+    br_compose "$project" exec -T postgres \
+        sh -c 'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$1" -d "$POSTGRES_DB"' sh "$BR_RUNTIME_ROLE"
+}
+
+# br_key_id PROJECT: the key id compose gives the migrate job. An env file may leave it out, and compose.yaml then
+# defaults it, so the effective value is asked of compose and no env file is parsed here.
+br_key_id() {
+    br_compose "$1" config --format json 2>/dev/null | jq -er '.services.migrate.environment.DOKENE_TENANT_CONTEXT_KEY_ID'
+}
+
+# br_migrate PROJECT: runs the one-shot migrate job, built from this checkout, and waits for it to
+# exit 0. Its log holds migration names and no row content.
+br_migrate() {
+    local project="$1" container code
+    br_compose "$project" up -d --build migrate >&2 || return 1
+    container="$(br_compose "$project" ps -a -q migrate)" && [ -n "$container" ] || return 1
+    code="$(docker wait "$container")" || return 1
+    [ "$code" = 0 ] || { br_compose "$project" logs --no-color --tail 40 migrate >&2; return 1; }
 }
 
 # br_wait_postgres PROJECT: waits for the server that accepts TCP connections. During first start the image runs a
@@ -295,7 +356,8 @@ FROM (
 # is read in this session's snapshot, and pg_dump is given the same snapshot.
 br_snapshot_open() {
     local project="$1"
-    coproc BR_COPROC { br_psql "$project"; }
+    # What psql says goes to a private file, so a cancelled statement can be told from any other failure.
+    coproc BR_COPROC { br_psql "$project" 2> "$BR_TMP/snapshot.err"; }
     # Copies: bash unsets the coprocess variables when the process ends.
     BR_SNAP_PID="$BR_COPROC_PID"
     BR_SNAP_OUT="${BR_COPROC[0]}"
@@ -308,11 +370,26 @@ br_snapshot_send() {
 }
 
 # br_snapshot_ask SQL: sends one statement and prints its one line answer; fails on a closed session or a timeout.
+# The server cancels a statement at BR_QUERY_TIMEOUT (statement_timeout, set by the caller); the read waits five
+# seconds longer as a backstop for a session that stopped answering at all.
 br_snapshot_ask() {
-    local reply
+    local reply status
     br_snapshot_send "$1" || return 1
-    IFS= read -r -t "$BR_QUERY_TIMEOUT" reply <&"$BR_SNAP_OUT" 2>/dev/null || return 1
+    IFS= read -r -t "$((BR_QUERY_TIMEOUT + 5))" reply <&"$BR_SNAP_OUT" 2>/dev/null
+    status=$?
+    if [ "$status" -gt 128 ]; then
+        # A file, not a variable: the answer is usually read inside a command substitution.
+        : > "$BR_TMP/snapshot.timeout"
+        return 1
+    fi
+    [ "$status" -eq 0 ] || return 1
     printf '%s\n' "$reply"
+}
+
+# br_snapshot_timed_out: the last failed answer was a query that ran past the timeout, either cut off by the read or
+# cancelled by the server, which ends the session.
+br_snapshot_timed_out() {
+    [ -e "$BR_TMP/snapshot.timeout" ] || grep -q 'statement timeout' "$BR_TMP/snapshot.err" 2>/dev/null
 }
 
 br_snapshot_close() {
@@ -321,4 +398,295 @@ br_snapshot_close() {
     { printf 'COMMIT;\n\\q\n' >&"$BR_SNAP_IN"; } 2>/dev/null
     BR_SNAP_PID=""
     wait "$pid" 2>/dev/null
+}
+
+# --- validation of a backup (AC-10, AC-11); needs no target and creates none
+
+BR_VALIDATE_ERROR=""
+BR_VALIDATED_ARCHIVE_SHA=""
+BR_VALIDATED_DUMP_SHA=""
+# Set by verify, whose output is the list of steps; restore and promote log the steps instead.
+BR_VALIDATE_TO_STDOUT=""
+
+br_validate_step() {
+    if [ -n "$BR_VALIDATE_TO_STDOUT" ]; then printf '%s %s\n' "$2" "$1"; else br_log "validate: $2 $1"; fi
+}
+br_validate_fail() { BR_VALIDATE_ERROR="$2"; br_validate_step "$1" FAIL; return 1; }
+
+# br_code_flyway_version: the highest migration version in this checkout, compared as integers.
+br_code_flyway_version() {
+    # shellcheck disable=SC2012 # migration file names hold no odd characters
+    ls "$BR_MIGRATION_DIR" 2>/dev/null | sed -n 's/^V\([0-9][0-9]*\)__.*/\1/p' | sort -n | tail -n 1
+}
+
+# br_newest_backup DIR: the id of the newest complete backup. An id starts with its UTC time, so text order is age.
+br_newest_backup() {
+    local marker id newest=""
+    for marker in "$1"/dokene-*.ok; do
+        [ -f "$marker" ] || continue
+        id="${marker##*/dokene-}"; id="${id%.ok}"
+        [[ "$id" =~ $BR_BACKUP_ID_PATTERN ]] || continue
+        [[ "$id" > "$newest" ]] && newest="$id"
+    done
+    [ -n "$newest" ] && printf '%s' "$newest"
+}
+
+# br_validate_backup DIR BACKUP_ID IDENTITY WORK: the checks of AC-10 in their order, stopping at the first failure
+# with the reason in BR_VALIDATE_ERROR. On success WORK holds dump.pgc and sealed-manifest.json, and the two checksums
+# that were verified are in BR_VALIDATED_ARCHIVE_SHA and BR_VALIDATED_DUMP_SHA.
+br_validate_backup() {
+    local dir="$1" id="$2" identity="$3" work="$4"
+    local archive="$dir/dokene-$id.tar.age" sidecar="$dir/dokene-$id.manifest.json" sealed="$work/sealed-manifest.json"
+    local expected actual image sealed_version code_version
+    BR_VALIDATE_ERROR=""; BR_VALIDATED_ARCHIVE_SHA=""; BR_VALIDATED_DUMP_SHA=""
+
+    { [ -f "$dir/dokene-$id.ok" ] && [ -f "$sidecar" ] && [ -f "$archive" ]; } \
+        || { br_validate_fail files "backup $id is not complete in $dir"; return 1; }
+    br_validate_step files PASS
+
+    expected="$(jq -r '.archiveSha256 // empty' "$sidecar" 2>/dev/null)" && [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
+        || { br_validate_fail archive-checksum "the sidecar of backup $id cannot be read or holds no archive checksum"; return 1; }
+    actual="$(br_sha256 "$archive")" \
+        || { br_validate_fail archive-checksum "could not compute the checksum of the archive of backup $id"; return 1; }
+    [ "$actual" = "$expected" ] \
+        || { br_validate_fail archive-checksum "the archive of backup $id does not match the checksum in its sidecar"; return 1; }
+    BR_VALIDATED_ARCHIVE_SHA="$actual"
+    br_validate_step archive-checksum PASS
+
+    # Only the two expected members are taken out of the archive. What age says is shown: it tells a wrong key from
+    # a damaged archive, and it never prints a key.
+    age -d -i "$identity" "$archive" | tar -xf - -C "$work" dump.pgc sealed-manifest.json 2>/dev/null \
+        || { br_validate_fail decrypt "backup $id does not decrypt with the given identity, or is not a backup archive"; return 1; }
+    br_validate_step decrypt PASS
+
+    jq -e '(.tableRowCounts | type) == "object" and (.tableRowCounts | length) > 0' "$sealed" >/dev/null 2>&1 \
+        || { br_validate_fail sealed-manifest "the sealed manifest of backup $id cannot be read or holds no table counts"; return 1; }
+    br_validate_step sealed-manifest PASS
+
+    # The file name is not proof: an archive copied over another backup's name still carries its own sealed id.
+    jq -e --arg id "$id" '.backupId == $id' "$sealed" >/dev/null 2>&1 \
+        || { br_validate_fail backup-id "the archive named $id was sealed under another backup id"; return 1; }
+    jq -e --arg id "$id" '.backupId == $id' "$sidecar" >/dev/null 2>&1 \
+        || { br_validate_fail backup-id "the sidecar named $id was written for another backup id"; return 1; }
+    br_validate_step backup-id PASS
+
+    jq -e --slurpfile sidecar "$sidecar" '.gitSha == $sidecar[0].gitSha and .flywayVersion == $sidecar[0].flywayVersion
+        and (.flywayVersion | type) == "number"' "$sealed" >/dev/null 2>&1 \
+        || { br_validate_fail sealed-values "the sealed commit or migration version of backup $id differs from its sidecar"; return 1; }
+    br_validate_step sealed-values PASS
+
+    expected="$(jq -r '.dumpSha256 // empty' "$sealed")"
+    actual="$(br_sha256 "$work/dump.pgc")" \
+        || { br_validate_fail dump-checksum "could not compute the checksum of the dump of backup $id"; return 1; }
+    [ "$actual" = "$expected" ] \
+        || { br_validate_fail dump-checksum "the dump of backup $id does not match the checksum in its sealed manifest"; return 1; }
+    BR_VALIDATED_DUMP_SHA="$actual"
+    br_validate_step dump-checksum PASS
+
+    # Read in a container with no network, so no target exists yet and the host needs no PostgreSQL tools.
+    image="$(br_postgres_image)" && [ -n "$image" ] \
+        && docker run --rm --network none -i "$image" pg_restore --list < "$work/dump.pgc" >/dev/null 2>&1 \
+        || { br_validate_fail dump-list "pg_restore cannot read the dump of backup $id"; return 1; }
+    br_validate_step dump-list PASS
+
+    sealed_version="$(jq -r '.flywayVersion' "$sealed")"
+    code_version="$(br_code_flyway_version)"
+    [[ "$code_version" =~ ^[0-9]+$ ]] \
+        || { br_validate_fail version "could not read the newest migration version of this checkout"; return 1; }
+    [[ "$sealed_version" =~ ^[0-9]+$ ]] \
+        || { br_validate_fail version "the migration version $sealed_version of backup $id is not a whole number"; return 1; }
+    [ "$sealed_version" -le "$code_version" ] \
+        || { br_validate_fail version "backup $id is at migration version $sealed_version, newer than version $code_version of this checkout"; return 1; }
+    br_validate_step version PASS
+}
+
+# --- retention (AC-19)
+
+# br_prune_backups DIR KEEP: removes complete backups beyond the newest KEEP, and files of incomplete sets older than
+# 24 hours. Only files with one of the three backup names are ever removed.
+br_prune_backups() {
+    local dir="$1" keep="$2" marker id file name
+    local -a complete=()
+    for marker in "$dir"/dokene-*.ok; do
+        [ -f "$marker" ] || continue
+        id="${marker##*/dokene-}"; id="${id%.ok}"
+        [[ "$id" =~ $BR_BACKUP_ID_PATTERN ]] && complete+=("$id")
+    done
+    if [ "${#complete[@]}" -gt "$keep" ]; then
+        # Ids are written by the glob in text order, oldest first.
+        for id in "${complete[@]:0:$((${#complete[@]} - keep))}"; do
+            # The marker goes first, so a prune that is cut short leaves an incomplete set, never a restorable half.
+            rm -f -- "$dir/dokene-$id.ok" "$dir/dokene-$id.manifest.json" "$dir/dokene-$id.tar.age" || return 1
+            br_log "retention: removed backup $id"
+        done
+    fi
+    while IFS= read -r file; do
+        name="${file##*/}"
+        [[ "$name" =~ ^dokene-([0-9]{8}T[0-9]{6}Z-[0-9a-f]{7})\.(tar\.age|manifest\.json)$ ]] || continue
+        id="${BASH_REMATCH[1]}"
+        [ -e "$dir/dokene-$id.ok" ] && continue
+        rm -f -- "$file" || return 1
+        br_log "retention: removed $name of an incomplete backup"
+    done < <(find "$dir" -maxdepth 1 -type f -name 'dokene-*' -mmin +1440 2>/dev/null)
+    return 0
+}
+
+# --- checks on a restored database (AC-14, AC-15). Each prints one line per check: PASS, FAIL or SKIPPED and a name.
+
+br_check_line() { printf '%s %s\n' "$1" "$2"; }
+
+# Tables that must be shielded and are not: every table with a tenant_id column, and dokene.tenants, needs row level
+# security enabled and forced with at least one policy. `covered` proves the list was not empty.
+BR_SQL_UNSHIELDED_TABLES="
+SELECT jsonb_build_object('covered', count(*), 'unshielded', coalesce(jsonb_agg(t.name ORDER BY t.name) FILTER (WHERE NOT t.shielded), '[]'::jsonb))
+FROM (
+    SELECT n.nspname || '.' || c.relname AS name,
+        c.relrowsecurity AND c.relforcerowsecurity AND EXISTS (SELECT 1 FROM pg_policies p
+            WHERE p.schemaname = n.nspname AND p.tablename = c.relname) AS shielded
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'dokene' AND c.relkind = 'r'
+        AND (c.relname = 'tenants' OR EXISTS (SELECT 1 FROM pg_attribute a
+            WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped))
+) t;"
+
+# How many functions named dokene.verification_signing_key exist, and how many the runtime role or PUBLIC may run.
+BR_SQL_KEY_FUNCTION="
+SELECT count(*) || ' ' || count(*) FILTER (WHERE has_function_privilege('$BR_RUNTIME_ROLE', p.oid, 'EXECUTE')
+    OR has_function_privilege('public', p.oid, 'EXECUTE'))
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'dokene' AND p.proname = 'verification_signing_key';"
+
+# ACTIVE signing key rows, and how many of them carry the configured key id (psql variable key_id).
+BR_SQL_ACTIVE_KEYS="
+SELECT count(*) FILTER (WHERE status = 'ACTIVE') || ' ' || count(*) FILTER (WHERE status = 'ACTIVE' AND key_id = :'key_id')
+FROM $BR_EXCLUDED_TABLE;"
+
+# br_check_invariants PROJECT KEY_ID: the fixed invariants every restored and migrated database must meet (phase 2).
+br_check_invariants() {
+    local project="$1" key_id="$2" answer failed=0
+    answer="$(printf '%s\n' "$BR_SQL_UNSHIELDED_TABLES" | br_psql "$project")" \
+        && jq -e '.covered > 0 and .unshielded == []' <<< "$answer" >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        br_check_line PASS rls-forced
+    else
+        br_check_line FAIL rls-forced; failed=1
+        jq -r '.unshielded[]? | "  not enabled and forced with a policy: \(.)"' <<< "$answer" >&2 2>/dev/null
+    fi
+    answer="$(printf '%s\n' "$BR_SQL_KEY_FUNCTION" | br_psql "$project")"
+    if [[ "$answer" =~ ^[1-9][0-9]*\ 0$ ]]; then br_check_line PASS signing-key-function; else br_check_line FAIL signing-key-function; failed=1; fi
+    answer="$(printf '%s\n' "$BR_SQL_ACTIVE_KEYS" | br_psql "$project" -v "key_id=$key_id")"
+    if [ "$answer" = "1 1" ]; then br_check_line PASS signing-key-row; else br_check_line FAIL signing-key-row; failed=1; fi
+    return "$failed"
+}
+
+# Writes the probe statement for the probe set: every forced table on which the runtime role holds SELECT. The
+# statement counts the rows of each table, filtered to the tenant in the psql variable `tenant` unless it is empty,
+# and answers with one JSON object. The tenant column is `id` for dokene.tenants and `tenant_id` everywhere else.
+# Names are quoted by the server.
+BR_SQL_PROBE_STATEMENT="
+SELECT coalesce('SELECT coalesce(jsonb_object_agg(t, c), ''{}''::jsonb) FROM (' || string_agg(format(
+    'SELECT %L::text AS t, count(*) AS c FROM %I.%I%s', n.nspname || '.' || c.relname, n.nspname, c.relname,
+    CASE WHEN :'tenant' = '' THEN '' ELSE format(' WHERE %I = %L::uuid',
+        CASE WHEN n.nspname = 'dokene' AND c.relname = 'tenants' THEN 'id' ELSE 'tenant_id' END, :'tenant') END),
+    ' UNION ALL ' ORDER BY n.nspname, c.relname) || ') q;', 'SELECT ''{}''::jsonb;')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'r' AND c.relforcerowsecurity AND has_table_privilege('$BR_RUNTIME_ROLE', c.oid, 'SELECT');"
+
+BR_SQL_TWO_TENANTS="SELECT coalesce(string_agg(id::text, ' ' ORDER BY id), '') FROM (SELECT id FROM dokene.tenants ORDER BY id LIMIT 2) t;"
+
+# A verified tenant context for the tenant in the psql variable `tenant`, signed in this bootstrap session with the
+# ACTIVE key of key id `key_id`. Only the payload and the signature leave the session, never the key.
+BR_SQL_TENANT_CONTEXT="
+SELECT jsonb_build_object('payload', p.payload,
+    'signature', encode(dokene.hmac(convert_to(p.payload, 'UTF8'), k.signing_key, 'sha256'), 'hex'))
+FROM $BR_EXCLUDED_TABLE k,
+    LATERAL (SELECT 'tenant|' || k.key_id || '|' || :'tenant' || '|'
+        || (extract(epoch FROM statement_timestamp())::bigint + 60)::text || '|'
+        || replace(gen_random_uuid()::text, '-', '') AS payload) p
+WHERE k.status = 'ACTIVE' AND k.key_id = :'key_id';"
+
+# br_check_isolation PROJECT KEY_ID WORK: behavior probes as the runtime role. With no tenant context every table of
+# the probe set shows zero rows. With tenant A's verified context each table shows exactly tenant A's rows, and a
+# query for tenant B shows none. WORK is a private directory for the probe statements.
+br_check_isolation() {
+    local project="$1" key_id="$2" work="$3" failed=0 tenants tenant_a tenant_b context payload signature
+    local visible expected foreign
+    printf '%s\n' "$BR_SQL_PROBE_STATEMENT" | br_psql "$project" -v tenant= > "$work/probe-all.sql" \
+        && visible="$(br_psql_runtime "$project" < "$work/probe-all.sql" 2>/dev/null)" \
+        && jq -e 'length > 0 and all(.[]; . == 0)' <<< "$visible" >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        br_check_line PASS no-context
+    else
+        br_check_line FAIL no-context; failed=1
+        jq -r 'to_entries[] | select(.value != 0) | "  visible with no tenant context: \(.key) (\(.value) rows)"' <<< "${visible:-{\}}" >&2 2>/dev/null
+    fi
+
+    tenants="$(printf '%s\n' "$BR_SQL_TWO_TENANTS" | br_psql "$project")" || { br_check_line FAIL tenant-pair; return 1; }
+    read -r tenant_a tenant_b <<< "$tenants"
+    if [ -z "$tenant_b" ]; then
+        br_check_line SKIPPED tenant-pair
+        return "$failed"
+    fi
+    context="$(printf '%s\n' "$BR_SQL_TENANT_CONTEXT" | br_psql "$project" -v "tenant=$tenant_a" -v "key_id=$key_id")" \
+        && payload="$(jq -er .payload <<< "$context")" && signature="$(jq -er .signature <<< "$context")" \
+        && [[ "$payload" =~ ^tenant\|[0-9a-zA-Z_-]{1,32}\|[0-9a-f-]{36}\|[0-9]{10}\|[0-9a-f]{32}$ ]] \
+        && [[ "$signature" =~ ^[0-9a-f]{64}$ ]] \
+        && printf '%s\n' "$BR_SQL_PROBE_STATEMENT" | br_psql "$project" -v "tenant=$tenant_a" > "$work/probe-a.sql" \
+        && printf '%s\n' "$BR_SQL_PROBE_STATEMENT" | br_psql "$project" -v "tenant=$tenant_b" > "$work/probe-b.sql" \
+        && expected="$(br_psql "$project" < "$work/probe-a.sql")" \
+        || { br_check_line FAIL tenant-pair; return 1; }
+    # The two values were checked against their patterns above, so they are safe inside the statements. They travel
+    # on standard input, never on a command line.
+    {
+        printf "BEGIN READ ONLY;\nSET LOCAL dokene.tenant_context = '%s';\nSET LOCAL dokene.tenant_context_signature = '%s';\n" "$payload" "$signature"
+        cat "$work/probe-all.sql" "$work/probe-b.sql"
+        printf 'COMMIT;\n'
+    } > "$work/probe-session.sql"
+    {
+        IFS= read -r visible && IFS= read -r foreign
+    } < <(br_psql_runtime "$project" < "$work/probe-session.sql" 2>/dev/null)
+    if jq -en --argjson visible "${visible:-null}" --argjson expected "${expected:-null}" --argjson foreign "${foreign:-null}" \
+        '($visible | type) == "object" and ($visible | length) > 0 and $visible == $expected
+         and ($foreign | type) == "object" and all($foreign[]; . == 0)' >/dev/null 2>&1; then
+        br_check_line PASS tenant-pair
+    else
+        br_check_line FAIL tenant-pair; failed=1
+        jq -rn --argjson visible "${visible:-{\}}" --argjson expected "${expected:-{\}}" --argjson foreign "${foreign:-{\}}" '
+            (($expected | keys)[] | select($visible[.] != $expected[.])
+                | "  \(.): tenant A has \($expected[.]) rows, its context shows \($visible[.] // "none")"),
+            ($foreign | to_entries[] | select(.value != 0) | "  \(.key): \(.value) rows of tenant B are visible to tenant A")' >&2 2>/dev/null
+    fi
+    return "$failed"
+}
+
+# --- reconcile (AC-17): what was in flight when the backup was taken
+
+# One JSON object, every tenant present: R1 claimed work, R2 work with an unknown outcome, R3 messages being sent,
+# R4 open messages. The R2 predicate is the one in the index uq_follow_up_work_items_open_customer.
+BR_SQL_RECONCILE="
+BEGIN READ ONLY;
+SELECT coalesce(jsonb_object_agg(t.id::text, jsonb_build_object(
+    'R1', (SELECT coalesce(jsonb_agg(w.candidate_id ORDER BY w.candidate_id), '[]'::jsonb) FROM dokene.follow_up_work_items w
+        WHERE w.tenant_id = t.id AND w.state = 'CLAIMED'),
+    'R2', (SELECT coalesce(jsonb_agg(w.candidate_id ORDER BY w.candidate_id), '[]'::jsonb) FROM dokene.follow_up_work_items w
+        WHERE w.tenant_id = t.id AND w.state = 'EXHAUSTED' AND w.last_failure IN ('OUTCOME_UNKNOWN', 'LEASE_EXPIRED')),
+    'R3', (SELECT coalesce(jsonb_agg(m.id ORDER BY m.id), '[]'::jsonb) FROM dokene.outbound_messages m
+        WHERE m.tenant_id = t.id AND m.status = 'SENDING'),
+    'R4', (SELECT coalesce(jsonb_agg(m.id ORDER BY m.id), '[]'::jsonb) FROM dokene.outbound_messages m
+        WHERE m.tenant_id = t.id AND m.status IN ('PENDING_APPROVAL', 'APPROVED', 'QUEUED')))), '{}'::jsonb)
+FROM dokene.tenants t;
+COMMIT;"
+
+# br_reconcile PROJECT OUT_DIR: writes OUT_DIR/reconcile-ids.json (mode 600) and prints one line per tenant and
+# category, `<tenantId> R<n> <count>`, zeros included. Returns 0 when nothing remains, BR_EXIT_ITEMS when an item
+# does, 1 when the report could not be made. It writes nothing to the database and prints no row content.
+br_reconcile() {
+    local project="$1" out="$2" report
+    report="$(printf '%s\n' "$BR_SQL_RECONCILE" | br_psql "$project")" \
+        && jq -e 'type == "object"' <<< "$report" >/dev/null 2>&1 || return 1
+    jq . <<< "$report" | br_write_private "$out/reconcile-ids.json" 600 || return 1
+    jq -r 'to_entries | sort_by(.key)[] | .key as $tenant | ("R1", "R2", "R3", "R4") as $category
+        | "\($tenant) \($category) \(.value[$category] | length)"' <<< "$report" || return 1
+    jq -e '[.[][] | length] | add // 0 | . == 0' <<< "$report" >/dev/null && return 0
+    return "$BR_EXIT_ITEMS"
 }
