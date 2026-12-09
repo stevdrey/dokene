@@ -49,7 +49,7 @@ The application shows the switch as a badge only. There is no toggle on the scre
 
 1. `GET /api/integrations/whatsapp` and take the `ETag`.
 2. `PUT /api/integrations/whatsapp/outbound` with header `If-Match: "<version>"` and body `{"enabled":false}`.
-3. Confirm: `GET` again shows `outboundEnabled` false, and the audit trail has one `OUTBOUND_KILL_SWITCH_CHANGED` row attributed to the member. A flip to the value it already had writes no row.
+3. Confirm: `GET` again shows `outboundEnabled` false and a new `ETag`. Record the `ETag` before and after, with the time. That is the proof you can collect. The flip also writes one `OUTBOUND_KILL_SWITCH_CHANGED` audit row attributed to the member (a flip to the value it already had writes none), but nobody can read the audit trail today, see [the index](README.md), and the tenant switch writes no log line.
 
 A `409 STALE_VERSION` means the integration changed since the `GET`. Read it again and repeat.
 
@@ -80,15 +80,24 @@ The decider goes through this list first. Sending stays off until every line is 
 
 - The cause is understood and fixed, or it is certain that it cannot recur with sending on.
 - No message is in `SENDING` in any affected tenant, or each one is recorded as an open item with an owner.
-- The provider health is not `UNAVAILABLE` ([provider outage](provider-outage.md)).
+- If the provider health reads `UNAVAILABLE`: Meta reports recovery, and the decider has approved the one recovery send described below. The state cannot change while sending is off, so do not wait for it.
 - After a restore: the reconcile items are settled, as the [backup and restore runbook](backup-and-restore.md) says.
 - The tenant's owner was told.
 
 Then, in this order:
 
 1. **Global switch**, if it was turned off: `DOKENE_MESSAGING_OUTBOUND_ENABLED=true`, restart every instance, confirm `Outbound messaging global switch enabled=true` in each startup log.
-2. **Tenant switch**, one tenant at a time: `GET` for the `ETag`, then `PUT /api/integrations/whatsapp/outbound` with `{"enabled":true}`, then confirm by `GET` and by the audit row. A tenant whose switch was off before the incident stays off.
+2. **Tenant switch**, one tenant at a time: `GET` for the `ETag`, then `PUT /api/integrations/whatsapp/outbound` with `{"enabled":true}`, then confirm by `GET` and the new `ETag`, as when turning it off. A tenant whose switch was off before the incident stays off.
 3. **Watch the first send** of each tenant end as `SENT`, or a delivery report arrive, before calling the incident over.
+
+**When the provider health reads `UNAVAILABLE`.** Only a send can move that state: the next send after the cool down carries the probe ([provider outage](provider-outage.md)). The switches are checked before the health gate, and the probe does not run for a tenant whose switch is off. So while sending is off, nothing changes the state, however long Meta has been fine. The way back is one controlled attempt:
+
+1. Check Meta's status page. The cool down is 5 minutes at most, so it is over by the time you get here.
+2. Turn sending on for as few tenants as you can, one if possible.
+3. Ask one member to send one approved message that is due anyway. That send carries the probe.
+4. Read `providerHealth` in the operations summary. `DEGRADED` or `HEALTHY` means the probe passed and the message went on to Meta: go on with the other tenants. A `503` means the probe failed, nothing was sent and the state is still `UNAVAILABLE`: the decider chooses between waiting for the `Retry-After` and turning sending off again.
+
+A send that passes the probe against a provider that is only half recovered can still end uncertain. Check that one message before the next tenant.
 
 Messages that were refused while the switch was off are still `APPROVED`. Members send them in the normal way. Nothing is sent automatically when a switch goes on.
 
@@ -102,7 +111,7 @@ In addition to [the shared record](README.md):
 | --- | --- |
 | Why sending was stopped | one sentence |
 | Which switch, for which tenants | tenant ids |
-| Time off, and who | with the audit row for a tenant switch, or the startup log line of each instance for the global switch |
+| Time off, and who | with the `GET` answer and the `ETag` before and after for a tenant switch, or the startup log line of each instance for the global switch |
 | Messages in `SENDING` right after the flip | `messageId` each, and how each was settled |
 | The decider's list before turning on | each line, true or the open item |
 | Time on, and who | same proof as for off |

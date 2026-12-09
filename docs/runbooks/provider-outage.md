@@ -103,6 +103,6 @@ In addition to [the shared record](README.md):
 
 The AI assistant has no health gate and no circuit breaker. When OpenAI fails, each call ends as `AI_UNAVAILABLE` with reason `TIMEOUT`, `THROTTLED` or `UNAVAILABLE`, and the member can try again. Nothing is sent to a customer by the assistant in any case, so an OpenAI outage is a SEV2 that needs no containment.
 
-- Detection: members report that suggestions and drafts fail. The audit trail has an `AI_INVOCATION_OUTCOME` row per call. Meters `dokene.ai.attempts`, `dokene.ai.outcomes` and `dokene.ai.retries` (not readable today).
+- Detection: members report that suggestions and drafts fail. The audit trail has an `AI_INVOCATION_OUTCOME` row per call, which nobody can read today, see [the index](README.md). Meters `dokene.ai.attempts`, `dokene.ai.outcomes` and `dokene.ai.retries` (not readable today).
 - If it must be switched off: a blank `DOKENE_AI_PROVIDER` disables the assistant, with a restart.
 - `TOKEN_BUDGET_EXHAUSTED` is not an outage. It is the tenant's monthly token budget, see [abuse and rate limits](abuse.md).

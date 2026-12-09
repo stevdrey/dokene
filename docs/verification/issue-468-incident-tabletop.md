@@ -112,7 +112,7 @@ The restore path was not run again here. Its proof is the `backup-restore-rehear
 | Global switch off refuses every tenant before anything else is read | PASS | `refusesEveryTenantBeforeReadingAnythingElseEvenWithTheTenantSwitchOn`, and security case P3-KILL-10 on the integrated stack in Phase 3 |
 | The send in flight is not recalled, and is found in `SENDING` afterwards | PASS | `aRevocationDuringAnInFlightCallCannotRetractItButBlocksTheNextSend` |
 | Refused messages stay `APPROVED` and nothing is sent when the switch goes on | PASS | `refusalsAfterApprovalReachMetaZeroTimes`, `flippingOffStopsTheNextSendAtOnceAndFlippingBackOnRunsTheWholePolicyAgain` |
-| Confirm each flip: audit row for the tenant switch, startup log line for the global one | PASS | source check of `WhatsAppOutboundSafetyControl` and the wiki text |
+| Confirm each flip: `GET` and the new `ETag` for the tenant switch, startup log line for the global one (the audit row is written but cannot be read, gap G9) | PASS | source check of `WhatsAppOutboundSafetyControl` and the wiki text |
 
 **Found in the walk.** With several instances, the global switch only holds once every instance has restarted, so the runbook says to flip the tenant switch first when seconds matter. Gap G3: the tenant switch has no toggle on the screen, and a maintainer without a role in tenant C cannot flip it at all, which leaves only the global switch. Gap G4 does not apply here: the global switch is the one setting `compose.yaml` passes.
 
@@ -129,7 +129,7 @@ The restore path was not run again here. Its proof is the `backup-restore-rehear
 | The claim is kept when recovery cannot write | PASS | `anAuditOutageDuringRecoveryKeepsTheClaimForTheNextRun` |
 | The claim is kept when the sending member was removed | PASS, with gap G5 | `aRevokedOrDemotedAuthorizingMembershipLeavesTheClaimUntouched` |
 
-**Found in the walk.** This scenario found the one real hole. Gap G5: the claim of the removed member stays `STARTED`, and the message cannot be resolved, because a resolution needs the outcome to be recorded as unknown first. ADR 0028 says a person can still resolve such a message. At `57cd66e` they cannot. The runbook gives the way through that exists (give the same membership its role back) and says to escalate when that is not possible. Gap G2: nothing shows a stale dispatch claim except the message list and the log.
+**Found in the walk.** This scenario found the one real hole. Gap G5: the claim of the removed member stays `STARTED`, and the message cannot be resolved, because a resolution needs the outcome to be recorded as unknown first. ADR 0028 says a person can still resolve such a message. At `57cd66e` they cannot. The runbook gives the way through that exists (give the same membership its role back, or reactivate it and have the former member accept the invitation again) and says to escalate when that is not possible. Gap G2: nothing shows a stale dispatch claim except the message list and the log.
 
 ### T6. Uncertain sends
 
@@ -163,18 +163,22 @@ The restore path was not run again here. Its proof is the `backup-restore-rehear
 
 ## Gaps found
 
+G9 and G10, and the changes to G5 and G7, come from the review of pull request 542, not from the walk. Each was checked against the source before the runbooks were changed.
+
 None of these blocks a runbook. Each runbook states the gap where it matters and works around it. They are candidates for follow up issues, and for the residual risks of the Phase 4 certification (issue #466).
 
 | Gap | What is missing | Where it hurts | What the runbooks do instead |
 | --- | --- | --- | --- |
-| G1 | No metrics export path, so no meter can be read and no alert can exist (out of scope of ADR 0042) | Every runbook: detection waits for a person to look or a member to complain | Name the meters for later, and detect from the summary, the log and the audit trail |
+| G1 | No metrics export path, so no meter can be read and no alert can exist (out of scope of ADR 0042) | Every runbook: detection waits for a person to look or a member to complain | Name the meters for later, and detect from the summary and the log |
 | G2 | No meter, no summary field and no notice for uncertain sends or stale dispatch claims | Uncertain sends, stale claims | Check the `SENDING` list of every tenant after any outage, crash or restore |
 | G3 | No screen for three recovery actions: follow up recovery, message resolution, the tenant kill switch. And no platform role, so a maintainer acts only as a member of the tenant | Kill switch, uncertain sends, stale claims, backlog | API calls in a tenant member's session, with the tenant's owner or admin running the step where the maintainers hold no role |
 | G4 | `compose.yaml` passes few settings to the backend. The `observe` mode and the scheduler switches need an extra compose file, and a plain `up -d` drops it | Provider outage, backlog growth | The index explains how to set such a value and how not to lose it |
-| G5 | A dispatch claim whose sending member was removed stays `STARTED`, and the message cannot be resolved until the outcome is recorded as unknown. ADR 0028 says a person can still resolve it | Stale claims | Give the same membership its role back so that recovery can record the outcome, else escalate |
+| G5 | A dispatch claim whose sending member was removed stays `STARTED`, and the message cannot be resolved until the outcome is recorded as unknown. ADR 0028 says a person can still resolve it | Stale claims | Give the same membership its role back so that recovery can record the outcome. A revoked membership must be reactivated and then accepted again by the former member (ADR 0031), so the path depends on that person. Else escalate |
 | G6 | Nothing makes the provider fail on a running stack, so no outage or timeout can be drilled live | Provider outage, uncertain sends | Staged integration tests stand in for a live drill |
-| G7 | The health gate reopens only when a send is tried, so a quiet system reads `UNAVAILABLE` long after recovery | Provider outage | Watch Meta's status page, then let one due send carry the probe |
+| G7 | The health gate reopens only when a send is tried, so a quiet system reads `UNAVAILABLE` long after recovery | Provider outage | Watch Meta's status page, then let one due send carry the probe. With a kill switch off no send runs, so the state cannot change: the kill switch runbook turns sending on for one approved recovery send |
 | G8 | No on call rota and no pager | Every SEV1 outside working hours | Stated in the index as a known gap |
+| G9 | No way to read the audit trail: no audit route in the API and no screen (`AuditReader` is used in process only) | Every runbook that cites an audit row as proof | Name the row types for a later review, and take the response of the call, the resource read again and the log line as the proof |
+| G10 | The contact interval counts only messages with a sent time. An uncertain send resolved as `FAILED` has none, so the application lets a new message go to the same customer at once | Uncertain sends | The decider sets a wait by hand, at least the contact interval from the time of the uncertain attempt, and the tenant is told |
 
 One drift between documents and code was seen and is not a runbook matter: spec 0023 still says the health table is migration V47 and that the probe passes on `200`, while the code and ADR 0038 say V49 and any 2xx.
 
@@ -182,4 +186,6 @@ One drift between documents and code was seen and is not a runbook matter: spec 
 
 - A first joint rehearsal by the two maintainers, as decider and executor, of T4 and T6 at least.
 - Decide G5: either let a resolution settle a claim that recovery must leave, or correct ADR 0028.
+- Decide G10: whether an uncertain attempt should count toward the contact interval.
+- Decide G9: a read only way to inspect the audit trail for a tenant.
 - Bring G1, G2 and G3 to the Phase 4 certification as residual risks.

@@ -29,7 +29,7 @@ The local compose stack raises the workspace limit to 1000 and allows everyone t
 
 ## Detection
 
-Nothing alerts on abuse today, and none of these limits appears in the operations summary. Detection is the log, the audit trail and reports from members who get a `429`.
+Nothing alerts on abuse today, and none of these limits appears in the operations summary. Detection is the log and reports from members who get a `429`.
 
 **Log lines**
 
@@ -40,6 +40,8 @@ Nothing alerts on abuse today, and none of these limits appears in the operation
 - The edge access log (`docker compose logs frontend`) for request floods that the gateway refuses before the backend sees them. The gateway allows 16 requests in progress and 8 per client.
 
 **Audit trail**
+
+These rows are written, but nobody can read them in an incident today, see [the index](README.md). They are listed so that a later review knows what exists. During the incident, the log lines above are the evidence.
 
 - `AUTHORIZATION_DENIED` rows, and `AUTHORIZATION_DENIALS_SUPPRESSED` rows with a `suppressed_count`: who was refused what, and how often.
 - `AI_INVOCATION_OUTCOME` rows for AI calls that hit the token budget.
@@ -91,7 +93,7 @@ There is no way to clear a tenant's send pause, no API and no screen. It ends by
 2. **Counters clear by themselves.** The minute and day send budgets are rolling windows. The denial audit window is 15 minutes. A workspace quota does not clear: workspaces created by abuse are removed by a decision of the maintainers.
 3. **An AI token counter** only ever goes up inside the application: no member can see or change it, there is no API for it, and a trigger refuses any decrease by the runtime role. It starts again with the next UTC month. Lowering one before the month ends would be a database write under the migration role, which rule 2 of [the index](README.md) forbids in an incident. If a tenant must have the assistant back sooner, the planned way is to raise `DOKENE_AI_TOKEN_BUDGET_MONTHLY_TOKENS`, which applies to every tenant and needs a restart. Compare with the provider's own usage report first.
 4. **Changing a limit for good** is a planned change after the incident, not part of it: change the setting, restart every instance, and remember that a per day value below the per minute value stops startup.
-5. **Review what the source could reach.** For abuse from inside a tenant: the audit rows of that member for the incident window, and the tenant's message list for sends it should not have made. A send that should not have happened is a SEV1 and the tenant's owner decides what the customer is told.
+5. **Review what the source could reach.** For abuse from inside a tenant: the backend log for the incident window, and the tenant's message list for sends that member should not have made. The member's audit rows exist but cannot be read today. A send that should not have happened is a SEV1 and the tenant's owner decides what the customer is told.
 
 ## Evidence
 
@@ -102,7 +104,7 @@ In addition to [the shared record](README.md):
 | Which limit answered | reason from the log, and how often (`suppressed` counts) |
 | Source | tenant id, membership id or network address, never a name or phone number |
 | Abuse or normal use, and why you think so | |
-| Audit rows reviewed | types, counts, time window |
+| Log lines and messages reviewed | which lines, counts, time window |
 | Containment taken | what, who, time, and its proof |
 | Any setting changed | old value, new value, restart time of each instance |
 | AI token budget | tenant id, tokens spent against the limit, and the provider usage it was compared with |

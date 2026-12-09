@@ -54,7 +54,7 @@ When in doubt between the two, it is a SEV1. A SEV2 becomes a SEV1 the moment a 
 
 - **The operations summary.** `GET /api/operations/summary`, or the "Operación" tab of the application. Every tenant role can read it. It shows one tenant's follow up backlog, the scheduler's last run and the provider health. The tab does not refresh by itself, use "Actualizar". The summary allows 30 calls per member per minute, then answers `429`.
 - **The backend log.** `./scripts/dev-env.sh logs backend`, or `docker compose logs backend`. Every line carries a `[correlationId]`. The runbooks quote the log lines to search for.
-- **The audit trail.** Kill switch flips, recoveries and resolutions each write an audit row attributed to the member who made the change.
+- **The audit trail.** Kill switch flips, recoveries and resolutions each write an audit row attributed to the member who made the change. Nobody can read those rows in an incident today: the API has no audit route, the application has no audit screen, and the runtime database role cannot read tenant rows without a signed tenant context. The runbooks name the row types so that a later review knows what to expect. As proof of an action, record what you can read: the response of the call, the same resource read again, and the log line the runbook quotes.
 - **Meters.** The runbooks name the Micrometer meters for each incident. Nothing can read them today: no actuator endpoint is exposed and no metrics export path exists ([ADR 0042](../adr/0042-operational-read-model.md)). They are listed so that alerts can be built once an export path exists. Until then, detection is the summary, the log and what users report.
 
 ## Changing a deployment setting
@@ -79,7 +79,7 @@ Start the record when the incident starts, not after.
 | Affected tenant ids | ids only |
 | What the operations summary showed | the three sections, with the time read |
 | Log lines that matter | with their `correlationId` |
-| Each action taken | time, who, and the audit row or startup log line that proves it |
+| Each action taken | time, who, and the proof you can read: the response of the call, the resource read again, or the log line |
 | What was compared against the provider's records | recipient count and time window, no personal data |
 | Who was told | other maintainer, tenant owners, Meta, with times |
 | Time the incident ended, and what state was left | open items by id |

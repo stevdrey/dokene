@@ -71,7 +71,7 @@ When the decider is satisfied, an `OWNER` or `ADMIN` of the tenant resolves the 
 
 1. `GET /api/messages/{messageId}` and take the `ETag`, which is the message version.
 2. `POST /api/messages/{messageId}/resolutions` with header `If-Match: "<version>"` and body `{"outcome":"FAILED","note":"<what the check found, no personal data>"}`. An `Idempotency-Key` header makes a repeat of the call safe.
-3. The message moves to `FAILED`. The audit trail gets `MESSAGE_SEND_RESOLVED`, and the log `Unknown send outcome resolved; messageId=…`.
+3. The message moves to `FAILED`. Confirm it by reading the message again and by the log line `Unknown send outcome resolved; messageId=…`. The audit trail also gets a `MESSAGE_SEND_RESOLVED` row, which nobody can read today, see [the index](README.md).
 
 `FAILED` is the only outcome a person can declare. That is true even when the check in step 2 found that the customer did receive the message: resolve as failed and say so in the note. The status then means "Dokene never got a confirmation", not "the customer got nothing".
 
@@ -82,7 +82,8 @@ A `409 INVALID_TRANSITION` means the message is not an uncertain send right now:
 Resolving sends nothing. Whether the customer gets a new message is a new decision by the tenant, through the normal submit and approve path:
 
 - The check found the message was received: send nothing more.
-- The check found nothing, or could not tell: the tenant may write a new message. The contact interval still applies. When in doubt, wait and do not send.
+- The check found nothing, or could not tell: the tenant may write a new message, but the application will not hold it back. The contact interval counts only messages that have a sent time, and an uncertain send that was resolved as failed has none. A new message to the same customer can be approved and sent at once, even if the uncertain one did arrive.
+- So the wait is a decision by a person. The decider sets a time before which nothing new goes to that customer: at least the tenant's contact interval, counted from the time of the uncertain attempt. Tell the tenant's owner and whoever approves there, and write it in the record. When in doubt, wait and do not send.
 
 ### 5. Follow up work that was waiting on the send
 
@@ -99,6 +100,7 @@ In addition to [the shared record](README.md):
 | Delivery report | arrived and applied, or none after how long |
 | Unmatched reports in the window | count and times from the log |
 | Provider record check | who checked, time window, "found", "not found" or "cannot tell" |
-| Resolution | who resolved, time, the note, the `MESSAGE_SEND_RESOLVED` audit row |
+| Wait agreed for the customer | until when, and who in the tenant was told |
+| Resolution | who resolved, time, the note, the message read again as `FAILED`, the log line |
 | What the tenant decided for the customer | nothing more, or a new message with its id |
 | Whether anything was sent twice | yes or no, and how you know |
