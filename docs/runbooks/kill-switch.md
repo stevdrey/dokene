@@ -56,7 +56,7 @@ A `409 STALE_VERSION` means the integration changed since the `GET`. Read it aga
 ### Everyone
 
 1. Set `DOKENE_MESSAGING_OUTBOUND_ENABLED=false` in the env file. This is one of the few settings `compose.yaml` passes to the backend, so the env file is enough.
-2. Restart every backend instance: `./scripts/dev-env.sh restart-backend`, or `docker compose up -d backend` with the same compose files as before.
+2. Restart every backend instance: `./scripts/dev-env.sh restart-backend`. If the deployment runs with an extra compose file, restart the way [the index](README.md#changing-a-deployment-setting) describes, or the script drops that file's settings.
 3. Confirm in the startup log of each instance exactly one line: `Outbound messaging global switch enabled=false`.
 
 The global switch only takes effect when an instance restarts. Until every instance has restarted, an instance that has not can still send. When seconds matter and you hold the tenant role, flip the tenant switch first, since it acts on the next request, and then restart with the global switch off.

@@ -64,7 +64,12 @@ Most switches and limits are read once at startup, so a change needs a restart o
 - `compose.yaml` passes only a few settings to the backend. Of those in these runbooks, only `DOKENE_MESSAGING_OUTBOUND_ENABLED` is passed, so a value in the env file works for it alone. For any other setting, add a compose file that sets it under `environment` of the `backend` service and pass it with `-f` after `compose.yaml`.
 - A plain `docker compose up -d backend` without that `-f` drops the extra file's settings. Recreate the backend with the same list of files every time.
 
-Restart with `./scripts/dev-env.sh restart-backend`, or `docker compose up -d backend` with your files. A restart makes the gateway answer `502` for a few seconds. Meta retries a callback that fails, so delivery reports are not lost.
+How to restart depends on whether you use an extra compose file:
+
+- **Default files only** (the env file is enough, as for `DOKENE_MESSAGING_OUTBOUND_ENABLED`): `./scripts/dev-env.sh restart-backend`.
+- **With an extra compose file:** `docker compose -f compose.yaml -f <your file> up -d backend`. The script takes no compose file arguments and runs plain `docker compose`, so on its own it recreates the backend from the default files and the extra file's settings are lost. To use the script anyway, export the same list first, for example `export COMPOSE_FILE=compose.yaml:<your file>` (paths from the repository root, or absolute), and keep it exported for every later restart.
+
+After the restart, confirm that the setting took effect, by the startup log line the runbook quotes or by `docker compose exec backend printenv <SETTING_NAME>` (name the one setting, a bare `env` prints secrets). A restart makes the gateway answer `502` for a few seconds. Meta retries a callback that fails, so delivery reports are not lost.
 
 ## Evidence for every incident
 

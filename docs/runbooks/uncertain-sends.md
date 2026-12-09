@@ -70,7 +70,7 @@ With the tenant's owner or admin, look at what Meta has for that recipient and t
 When the decider is satisfied, an `OWNER` or `ADMIN` of the tenant resolves the message:
 
 1. `GET /api/messages/{messageId}` and take the `ETag`, which is the message version.
-2. `POST /api/messages/{messageId}/resolutions` with header `If-Match: "<version>"` and body `{"outcome":"FAILED","note":"<what the check found, no personal data>"}`. An `Idempotency-Key` header makes a repeat of the call safe.
+2. `POST /api/messages/{messageId}/resolutions` with the headers `If-Match: "<version>"` and `Idempotency-Key: <key>`, and body `{"outcome":"FAILED","note":"<what the check found, no personal data>"}`. Both headers are required: without the key the call is refused with `INVALID_INPUT`. Choose a new key for this resolution, 1 to 128 characters of letters, digits, `.`, `_`, `:` or `-` (the incident id plus the message id works), and write it in the record. If the call has to be repeated, for example after a timeout, send the same key again so that it cannot resolve twice.
 3. The message moves to `FAILED`. Confirm it by reading the message again and by the log line `Unknown send outcome resolved; messageId=…`. The audit trail also gets a `MESSAGE_SEND_RESOLVED` row, which nobody can read today, see [the index](README.md).
 
 `FAILED` is the only outcome a person can declare. That is true even when the check in step 2 found that the customer did receive the message: resolve as failed and say so in the note. The status then means "Dokene never got a confirmation", not "the customer got nothing".
