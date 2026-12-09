@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Issue: [#429](https://github.com/stevdrey/dokene/issues/429), part of epic [#305](https://github.com/stevdrey/dokene/issues/305).
+Accepted. Issue: [#429](https://github.com/stevdrey/dokene/issues/429), part of epic [#305](https://github.com/stevdrey/dokene/issues/305). Issue [#432](https://github.com/stevdrey/dokene/issues/432) amended decision 3 (see the amendment below): the backend image now runs the official fixed images without the mitigation flag.
 
 It replaces the Java 26 baseline named in [ADR 0015](0015-structured-next-best-action-recommendation-contracts.md) and [ADR 0022](0022-containerized-local-environment.md); those ADRs are otherwise unchanged.
 
@@ -27,3 +27,17 @@ Two supported targets had a fixed build: Java 27 (27.0.1.1) and Java 25 LTS (25.
 - CodeQL supports Java up to 26, so its job compiles with `--release 26` (`-PcodeqlJavaRelease=26`) on the fixed JDK 27 until CodeQL supports 27; the code cannot use a Java 27 language feature before then.
 - Java 27 is not LTS. Its support ends when Java 28 ships; the baseline after that is a new decision.
 - A version table of fixed builds lives in the script. A future advisory for the same bug means editing that table.
+
+## Amendment: official fixed images, mitigation flag dropped (issue 432)
+
+Issue [#432](https://github.com/stevdrey/dokene/issues/432). On 2026-12-08 `eclipse-temurin:27-jdk` and `27-jre` held the vendor-fixed Temurin `27.0.1.1+4` for both linux/amd64 and linux/arm64.
+
+1. **The backend image pins the official fixed images.** Decision 3 is replaced: the build and the runtime stage use the official digests, and the `jre-fixed-x64` stage, the per-platform JRE swap and the checksum-pinned archive are removed. Both platforms ship the same vendor-fixed build, and Dependabot updates it like every other pin.
+2. **`-XX:-UseBASE64Intrinsics` is dropped from the backend image.** No JVM the image builds with or ships is an unfixed build any more, so the interim mitigation protects nothing it did not already fix. The flag left the build stage and runtime `JAVA_TOOL_OPTIONS`, `entrypoint.sh`, the compose `migrate` entrypoint and the `jcmd` of the issue 311 verification script. Keeping it as defense in depth was rejected: it costs the Base64 intrinsic, and the guard that matters is the build version, which `scripts/check-java4shell-runtime.sh --require-patched` checks inside the image. Invariant 42 is unchanged: an image whose JDK has no fix still starts every JVM with the flag.
+3. **CodeQL stays on `--release 26`.** The CodeQL CLI release did not yet support Java 27 (support merged, not released). Removing that exception is issue [#541](https://github.com/stevdrey/dokene/issues/541).
+
+Consequences of the amendment:
+
+- The first consequence above is superseded: both platforms ship the vendor-fixed build, no archive outside Dependabot's reach remains, and the image's `JAVA_VERSION` matches the JRE it ships.
+- The second consequence is superseded: Base64 decoding uses the intrinsic again, on a fixed build.
+- A digest bump must keep 27.0.1.1 or later. No workflow builds the backend image, so the reviewer of a bump checks it inside the built image ([build-input-pinning.md](../security/build-input-pinning.md)).
