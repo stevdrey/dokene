@@ -59,7 +59,8 @@ if [ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no)" ]; then
   REVISION="$REVISION plus uncommitted changes (not valid as recorded evidence)"
 fi
 
-# -J-XX:-UseBASE64Intrinsics: the jcmd JVM gets the Java4Shell interim mitigation too (invariant 42, issue 429).
+# -J-XX:-UseBASE64Intrinsics: the default JDK image is a Java4Shell-fixed build, but DOKENE_VERIFY_JDK_IMAGE may name
+# any JDK, so the jcmd JVM keeps the mitigation (invariant 42, issues 429 and 432).
 jcmd_backend() {
   docker run --rm --pid="container:$BACKEND" --user "$(docker exec "$BACKEND" id -u):$(docker exec "$BACKEND" id -g)" \
     "$JDK_IMAGE" jcmd -J-XX:-UseBASE64Intrinsics 1 "$1" 2>/dev/null
