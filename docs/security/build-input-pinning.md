@@ -93,7 +93,7 @@ When Dependabot bumps `distributionUrl`, check whether it also changed `distribu
 
 ## How Dependabot keeps the pins current
 
-`.github/dependabot.yml` has a `docker` entry for the three Dockerfile directories and a `docker-compose` entry for `/`. Each opens at most one grouped pull request per week, only after a release has been public for seven days, and never proposes a major version: a move to a new Java, PostgreSQL (which breaks an existing data volume) or Keycloak major is a hand change with its own issue, because no workflow builds the backend or Keycloak image and such a bump could arrive on green CI.
+`.github/dependabot.yml` has a `docker` entry for the three Dockerfile directories and a `docker-compose` entry for `/`. Each opens at most one grouped pull request per week, only after a release has been public for seven days, and never proposes a major version: a move to a new Java, PostgreSQL (which breaks an existing data volume) or Keycloak major is a hand change with its own issue, because CI does not exercise every upgrade path or existing local volumes and a major bump requires explicit architectural review.
 
 How Dependabot treats a line with both a tag and a digest, and whether the group and the major version rule hold for these two ecosystems, was not confirmed before the change. What its first run did is recorded as a comment on issue #323. Where Dependabot does not update a line the rule covers, the manual pin steps are the update path for that line.
 
@@ -102,7 +102,7 @@ A pinned image no longer picks up upstream security patches by itself. Patches a
 ## What a reviewer checks on a bump
 
 1. For each changed line, run manual pin steps 1 and 2 against the tag on the line and confirm the digest matches and both platforms are listed.
-2. Build each changed image with no cache (`docker compose build --no-cache <service>`), since CI builds only the frontend image. For an `eclipse-temurin` bump of the backend image, also run `scripts/check-java4shell-runtime.sh --require-patched` inside the built image: it must report `PATCHED` (invariant 42).
+2. Build each changed image with no cache (`docker compose build --no-cache <service>`): `frontend.yml` builds the frontend image and `scripts.yml` (`backup-restore-rehearsal`) builds the backend and Keycloak images on linux/amd64, but CI does not run a `--no-cache` build for every service or run `scripts/check-java4shell-runtime.sh --require-patched` inside the container images. For an `eclipse-temurin` bump of the backend image, the Dockerfile's per-stage guard checks `27.0.1.1` or later during the build; also run `scripts/check-java4shell-runtime.sh --require-patched` inside the built runtime image and, when the `27-jdk` pin changes, against the pinned `27-jdk` build-stage image: each must report `PATCHED` (invariant 42).
 3. For a PostgreSQL bump, confirm `backend.yml` ran. For a PostgreSQL or Keycloak bump, start the local stack once on its existing volumes.
 4. Read the tag: a major version move never comes from Dependabot.
 5. Merge on green CI.

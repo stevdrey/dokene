@@ -4,7 +4,7 @@
 # Java4Shell (CVE-2026-114938, issues 429 and 432): both pinned images hold the vendor-fixed Temurin 27.0.1.1+4 on
 # linux/amd64 and linux/arm64 (resolved 2026-12-08), so every JVM of the build and the runtime is a fixed build and
 # runs with its default flags. A digest bump must keep 27.0.1.1 or later: the guard in each stage fails the build
-# otherwise, and scripts/check-java4shell-runtime.sh --require-patched, run inside the built image, proves it.
+# otherwise, and scripts/check-java4shell-runtime.sh --require-patched proves the built image (and 27-jdk stage).
 
 FROM eclipse-temurin:27-jdk@sha256:efb718e704212897cae823d91ac5cc9ce4597419c39449299faee2eadbc8294a AS build
 WORKDIR /workspace
