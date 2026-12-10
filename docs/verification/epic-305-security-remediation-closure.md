@@ -110,3 +110,5 @@ Owner: the repository maintainer (`stevdrey`). Review date: 2027-03-31, or earli
 | Informational observations I2, I4 to I11 | [audit Informational table](../security/security-audit-2026-11-02.md#informational) | The [reopen triggers](#reopen-triggers-for-the-accepted-observations) above |
 
 [#432](https://github.com/stevdrey/dokene/issues/432) stays open as a follow-up outside this epic: it waits on a third-party release, and the mitigation it would retire is in force.
+
+**Update (2026-12-09):** issue [#432](https://github.com/stevdrey/dokene/issues/432) (PR [#543](https://github.com/stevdrey/dokene/pull/543)) moved the backend image to the official Java4Shell-fixed Temurin 27 images on linux/amd64 and linux/arm64 and dropped the mitigation flag ([verification record](issue-432-official-fixed-temurin-images-verification.md)). That closes the backend image row above and the arm64 item under "Not covered here". The CodeQL row is now tracked in [#541](https://github.com/stevdrey/dokene/issues/541). The rows above are left as accepted on 2026-12-08.

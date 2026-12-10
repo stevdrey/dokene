@@ -28,17 +28,17 @@ Evidence rows in the format of [build-input-pinning.md](../security/build-input-
 | file:line | image | tag | index digest | platforms confirmed | resolved on | method |
 | --- | --- | --- | --- | --- | --- | --- |
 | `infra/docker/backend/Dockerfile:9` | `eclipse-temurin` | `27-jdk` | `sha256:efb718e704212897cae823d91ac5cc9ce4597419c39449299faee2eadbc8294a` | amd64, arm64 | 2026-12-08 | `docker buildx imagetools inspect` |
-| `infra/docker/backend/Dockerfile:25` | `eclipse-temurin` | `27-jre` | `sha256:3c6bf5a5c6d9365435904811c1909a6e34a6a10e9244a77443eebc9291d4f0c7` | amd64, arm64 | 2026-12-08 | `docker buildx imagetools inspect` |
+| `infra/docker/backend/Dockerfile:29` | `eclipse-temurin` | `27-jre` | `sha256:3c6bf5a5c6d9365435904811c1909a6e34a6a10e9244a77443eebc9291d4f0c7` | amd64, arm64 | 2026-12-08 | `docker buildx imagetools inspect` |
 
 Removed: the `jre-fixed-x64` stage, its second `27-jre` pin and the `ADD --checksum` line for `OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz`. No downloaded archive remains in any Dockerfile.
 
 ## Mitigation flag decision
 
-`-XX:-UseBASE64Intrinsics` was removed from the backend image (build stage and runtime `JAVA_TOOL_OPTIONS`, `entrypoint.sh`), the compose `migrate` entrypoint and the `jcmd` of `scripts/verify-issue-311-anonymous-sessions.sh`. Reason: every JVM involved is now a vendor-fixed build on both platforms, so the interim mitigation adds nothing invariant 42 requires and costs the Base64 intrinsic. The rationale is in the ADR 0034 amendment. `scripts/tests/provider-test-double-test.sh` pins the new image values.
+`-XX:-UseBASE64Intrinsics` was removed from the backend image (build stage and runtime `JAVA_TOOL_OPTIONS`, `entrypoint.sh`), and the compose `migrate` entrypoint. The `jcmd` of `scripts/verify-issue-311-anonymous-sessions.sh` keeps `-J-XX:-UseBASE64Intrinsics`, because `DOKENE_VERIFY_JDK_IMAGE` may name an unfixed JDK. Reason: every JVM involved is now a vendor-fixed build on both platforms, so the interim mitigation adds nothing invariant 42 requires and costs the Base64 intrinsic. The rationale is in the ADR 0034 amendment. `scripts/tests/provider-test-double-test.sh` pins the new image values.
 
 ## Runtime evidence
 
-`dokene-backend:issue432` (image `sha256:b8fc52aab12a…`), built with `docker build --no-cache --platform linux/amd64` from this tree. `scripts/check-java4shell-runtime.sh` was mounted read-only into the containers.
+`dokene-backend:issue432`, built with `docker build --no-cache --platform linux/amd64` from this tree (rebuilt on 2026-12-09 after the review fixes added the build guard). Exported manifest list digest `sha256:657c4a7d74e0…`, which `docker image inspect --format '{{.Id}}'` reports with the containerd image store; linux/amd64 manifest `sha256:371591544922…`, image config `sha256:403b75c7a56c…`. `scripts/check-java4shell-runtime.sh` was mounted read-only into the containers.
 
 | Runtime | JVM build | `UseBASE64Intrinsics` | Script status | Exit |
 | --- | --- | --- | --- | --- |
@@ -64,6 +64,7 @@ Removed: the `jre-fixed-x64` stage, its second `27-jre` pin and the `ADD --check
 | C6 | automated | `shellcheck -x` on `entrypoint.sh`, `verify-issue-311-anonymous-sessions.sh`, `provider-test-double-test.sh` | clean |
 | C7 | live | `docker build --no-cache --platform linux/amd64` of the backend image, then the guard with `--require-patched` inside it | built; `27.0.1.1+4`, `PATCHED` |
 | C8 | live | arm64 `release` files of the pinned `27-jre` and `27-jdk` | `27.0.1.1+4`, `aarch64` |
+| C10 | live | the build guard: `docker build --target build` of a copy of the Dockerfile whose `27-jdk` pin is the unfixed `sha256:5e6d9093…` (27.0.1.0.2) | refused: `JVM 27.0.1.0.2 is not a Java4Shell-fixed build`, exit 1; with the real pins both guard steps pass |
 | C9 | not-run | linux/arm64 build of the backend image and the guard inside it | no arm64 emulation on this host |
 
 ## Not in this change
