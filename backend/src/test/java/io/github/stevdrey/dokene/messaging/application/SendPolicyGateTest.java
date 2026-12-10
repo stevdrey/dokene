@@ -106,7 +106,51 @@ class SendPolicyGateTest {
         verifyNoInteractions(bindings);
     }
 
-    /** covers: AC-6 of spec 0013 (a zero interval stays allowed: no frequency bound, the send still binds). */
+    /** covers: AC-8 of spec 0027 (a sent message refuses first: the uncertain attempts are not asked about). */
+    @Test
+    void aRecentSendRefusesWithoutAskingAboutUncertainAttempts() {
+        permitted();
+        approvedWith(ApprovalFingerprint.of(binding));
+        when(messages.sentToCustomerSince(any(), any(), any())).thenReturn(true);
+
+        assertRefused(gate(defaults()), approved, MessagingErrorCode.CONTACT_FREQUENCY_EXCEEDED);
+        verify(messages, never()).uncertainAttemptToCustomerSince(any(), any(), any());
+    }
+
+    /** covers: AC-1, AC-8 of spec 0027 (an uncertain attempt inside the interval is the interval's refusal). */
+    @Test
+    void anUncertainAttemptToTheSameCustomerExceedsTheContactFrequency() {
+        permitted();
+        approvedWith(ApprovalFingerprint.of(binding));
+        when(messages.uncertainAttemptToCustomerSince(eq(approved.tenantId()), eq(approved.customerId()), any()))
+                .thenReturn(true);
+
+        assertRefused(gate(defaults()), approved, MessagingErrorCode.CONTACT_FREQUENCY_EXCEEDED);
+        verify(messages).uncertainAttemptToCustomerSince(approved.tenantId(), approved.customerId(),
+                NOW.minus(Duration.ofHours(24)));
+        verifyNoInteractions(bindings);
+    }
+
+    /** covers: AC-2 of spec 0027 (neither a sent message nor an uncertain attempt inside the interval: step 8 passes). */
+    @Test
+    void aCustomerWithNoRecentSendAndNoUncertainAttemptPassesTheFrequencyBound() {
+        permitted();
+        approvedWith(ApprovalFingerprint.of(binding));
+        when(bindings.bind(approved, customer, sender)).thenReturn(binding);
+
+        gate(defaults()).evaluate(context, customer, approved, NOW);
+
+        verify(messages).sentToCustomerSince(approved.tenantId(), approved.customerId(),
+                NOW.minus(Duration.ofHours(24)));
+        verify(messages).uncertainAttemptToCustomerSince(approved.tenantId(), approved.customerId(),
+                NOW.minus(Duration.ofHours(24)));
+        verify(bindings).bind(approved, customer, sender);
+    }
+
+    /**
+     * covers: AC-6 of spec 0013 (a zero interval stays allowed: no frequency bound, the send still binds) and AC-7 of
+     * spec 0027 (a zero interval turns the hold off too).
+     */
     @Test
     void aZeroContactIntervalSkipsTheFrequencyBoundAndStillBinds() {
         permitted();
@@ -118,6 +162,7 @@ class SendPolicyGateTest {
 
         assertThat(command.parameters()).containsExactly("Ana", BODY);
         verify(messages, never()).sentToCustomerSince(any(), any(), any());
+        verify(messages, never()).uncertainAttemptToCustomerSince(any(), any(), any());
         verify(bindings).bind(approved, customer, sender);
     }
 

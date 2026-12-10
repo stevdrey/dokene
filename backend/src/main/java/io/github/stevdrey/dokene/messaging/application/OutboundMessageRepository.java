@@ -102,6 +102,12 @@ public interface OutboundMessageRepository {
     /** True when another message to this customer was sent ({@code sent_at} set) at or after {@code since}. */
     boolean sentToCustomerSince(UUID tenantId, UUID customerId, Instant since);
 
+    /**
+     * True when a send attempt to this customer started at or after {@code since} and its outcome is unknown: the
+     * message may have arrived, whatever settled it later (ADR 0028 §3).
+     */
+    boolean uncertainAttemptToCustomerSince(UUID tenantId, UUID customerId, Instant since);
+
     MessageEvent appendEvent(MessageEvent event);
 
     /** Ordered by sequence number. */

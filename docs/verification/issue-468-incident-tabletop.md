@@ -178,7 +178,7 @@ None of these blocks a runbook. Each runbook states the gap where it matters and
 | G7 | The health gate reopens only when a send is tried, so a quiet system reads `UNAVAILABLE` long after recovery | Provider outage | Watch Meta's status page, then let one due send carry the probe. With a kill switch off no send runs, so the state cannot change: the kill switch runbook turns sending on for one approved recovery send |
 | G8 | No on call rota and no pager | Every SEV1 outside working hours | Stated in the index as a known gap |
 | G9 | No way to read the audit trail: no audit route in the API and no screen (`AuditReader` is used in process only) | Every runbook that cites an audit row as proof | Name the row types for a later review, and take the response of the call, the resource read again and the log line as the proof |
-| G10 | The contact interval counts only messages with a sent time. An uncertain send resolved as `FAILED` has none, so the application lets a new message go to the same customer at once | Uncertain sends | The decider sets a wait by hand, at least the contact interval from the time of the uncertain attempt, and the tenant is told |
+| G10 | **Closed on 2026-12-10 by issue [#549](https://github.com/stevdrey/dokene/issues/549).** The contact interval counted only messages with a sent time, so after an uncertain send was resolved as `FAILED` a new message could go to the same customer at once. The send gate now also refuses while the customer has an attempt with an unknown outcome inside the interval ([ADR 0028](../adr/0028-manual-dispatch-claim-and-last-moment-send-gate.md) §3) | Uncertain sends | Nothing by hand any more: the application enforces the wait, and the runbook says when it ends |
 
 One drift between documents and code was seen and is not a runbook matter: spec 0023 still says the health table is migration V47 and that the probe passes on `200`, while the code and ADR 0038 say V49 and any 2xx.
 
@@ -186,6 +186,6 @@ One drift between documents and code was seen and is not a runbook matter: spec 
 
 - A first joint rehearsal by the two maintainers, as decider and executor, of T4 and T6 at least.
 - Decide G5: either let a resolution settle a claim that recovery must leave, or correct ADR 0028.
-- Decide G10: whether an uncertain attempt should count toward the contact interval.
+- G10 is closed: an uncertain attempt starts a contact hold without being recorded as delivered (decided on PR #542, built in issue [#549](https://github.com/stevdrey/dokene/issues/549), ADR 0028 §3). The manual wait is gone from the runbook.
 - Decide G9: a read only way to inspect the audit trail for a tenant.
 - Bring G1, G2 and G3 to the Phase 4 certification as residual risks.
