@@ -211,9 +211,9 @@ These are already known and do not depend on a result. The run confirms each one
 | No metrics export path, so no meter can be read and no alert exists | tabletop gap G1, ADR 0042 | deferred, needs a decision |
 | No signal for uncertain sends or stale dispatch claims except the message list and the log | tabletop gap G2 | open |
 | No screen for follow up recovery, message resolution or the tenant kill switch, and no platform role | tabletop gap G3 | open |
-| A kept dispatch claim of a removed member cannot be resolved, while ADR 0028 says it can | tabletop gap G5 | needs a decision |
+| A kept dispatch claim of a removed member cannot be resolved, while ADR 0028 says it can | tabletop gap G5 | decided on PR #542: fix the product, issue #550 |
 | No way to read the audit trail in an incident | tabletop gap G9 | needs a decision |
-| The contact interval ignores an uncertain send that was resolved as failed | tabletop gap G10 | needs a decision |
+| The contact interval ignores an uncertain send that was resolved as failed | tabletop gap G10 | decided on PR #542: start a contact hold, issue #549. The manual wait of the runbook covers it until then |
 | No on call rota and no pager | tabletop gap G8 | accepted for now |
 | Backups are encrypted but not signed, and a real `promote` is proven only by the offline test | issue 467 record | open |
 | The pair rate limit pauses the whole tenant | issue #497 | needs a decision |
@@ -223,11 +223,11 @@ Gaps G1 to G10 are described in the tabletop record of PR #542.
 
 ## Open decisions
 
-The run cannot start until the two maintainers settle these. Each has a recommendation.
+The run cannot start until the two maintainers settle these. Each open one has a recommendation. Decision 3 is settled.
 
 1. **Does the certification need two real backend processes?** The issue says a real stack with two instances. The A5 record left the question to #466. Recommendation: yes, build the compose override as its own small issue, because the rate limit and scheduler rows (P4-RATE-10, P4-REC-09, P4-SEND-08) are the ones no existing test covers across processes. If the answer is no, those rows become `BLOCKED` with the in process tests as cover, and the harness limits stay as residual risks.
 2. **Which rows are required.** The `Req` column is a proposal. Recommendation: keep every real stack row of areas 3 and 4 required, since they carry the two promises of Phase 4, safe recovery and no automatic sending.
-3. **Does the incident rehearsal come before #468 closes?** Asked on PR #542. Recommendation: no, close #468 on the tabletop and run the rehearsal here, as rows P4-INC-02 to P4-INC-07, where the stack exists.
+3. **Does the incident rehearsal come before #468 closes?** Settled on PR #542 on 2026-12-09. PR #542 merges with `Refs #468`. #468 closes once the tabletop evidence is verified against the integrated commit SHA (row P4-INC-01). The joint rehearsal of the kill switch and of uncertain sends, with two tenants and a simulated provider, is a requirement of #466 and runs here as rows P4-INC-02 and P4-INC-03, with P4-INC-04 to P4-INC-07 alongside.
 4. **Who runs and who reads.** Recommendation: split by lane, so that each maintainer runs the rows of the other's lane.
 
 ## Verdict (filled in by the run)
