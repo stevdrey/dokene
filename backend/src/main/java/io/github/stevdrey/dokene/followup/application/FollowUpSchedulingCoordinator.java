@@ -44,8 +44,9 @@ import org.springframework.stereotype.Service;
  *       long tick never delays the application's other scheduled jobs.</li>
  *   <li><b>One tick at a time.</b> A tick that starts while another runs in this instance does nothing.</li>
  *   <li><b>Graceful shutdown.</b> Stopping starts no new tenant and waits up to {@code shutdown-timeout} for the
- *       tenant in progress. Anything cut short is recovered by lease expiry (ADR 0037, ADR 0039). A tick that ends
- *       once stopping has begun tells no observer, so none writes while the datasource shuts down.</li>
+ *       tenant in progress and for the observers its tick is telling. Anything cut short is recovered by lease expiry
+ *       (ADR 0037, ADR 0039). A tick that ends once stopping has begun tells no further observer; an observer already
+ *       running when the wait times out is not interrupted, and its write may meet a closing datasource.</li>
  * </ul>
  *
  * <p>Nothing here approves, creates or sends a message. The handler decides what processing an item means; in Phase 4
@@ -74,6 +75,7 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     /** Counts stops, so a tick that outlived a timed-out stop never resumes after a later start. */
     private final AtomicLong stops = new AtomicLong();
     private ScheduledExecutorService ticks;
+    private volatile Runnable admissionProbe = () -> { };
 
     /** A coordinator that no one observes. */
     public FollowUpSchedulingCoordinator(FollowUpSchedulingTenants tenants, FollowUpCandidateGenerator generator,
@@ -83,7 +85,10 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
         this(tenants, generator, ledger, processor, handler, admission, contexts, properties, work, clock, List.of());
     }
 
-    /** {@code observers} are told about every scheduled tick after it ends (ADR 0042); they never change it. */
+    /**
+     * {@code observers} are told about every scheduled tick after it ends (ADR 0042), unless a stop has begun since
+     * the tick started (issue 545); they never change it.
+     */
     @Autowired
     public FollowUpSchedulingCoordinator(FollowUpSchedulingTenants tenants, FollowUpCandidateGenerator generator,
             FollowUpWorkLedger ledger, FollowUpWorkProcessor processor, FollowUpWorkHandler handler,
@@ -142,16 +147,40 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
      * virtual machine error other than a stack overflow does, and only after it is logged; the processor has already
      * recorded an unknown outcome for a handler's error.
      *
-     * <p>The tick lock is held until the observers are told (issue 545), so {@link #stop()} also waits for their
-     * writes; once shutdown has started they are not told at all, so no observer write can reach a datasource that is
-     * shutting down. When another tick holds the lock, {@link #tick()} answers {@code OVERLAPPING} as before.
+     * <p>Issue 545: the tick takes one stop generation and makes one attempt at the tick lock. A refused attempt runs
+     * no tick and answers {@code OVERLAPPING}; an admitted tick keeps the lock until its observers return, so
+     * {@link #stop()} waits for their writes too, up to {@code shutdown-timeout}. No observer is told once a stop has
+     * begun since the generation was taken. An observer already running when a stop times out is not interrupted: its
+     * write may then meet a closing datasource, which the run row observer counts and logs as a failed write.
      */
     void scheduledTick() {
-        // Captured first, so a stop, even one followed by a restart, keeps this tick from telling anyone.
-        long stopsAtStart = stops.get();
-        boolean locked = tickLock.tryLock();
+        long generation = stops.get();
+        boolean locked = false;
         try {
-            tickAndNotify(stopsAtStart);
+            TickSummary summary;
+            try {
+                summary = refusal(generation);
+                if (summary == null) {
+                    locked = tickLock.tryLock();
+                    admissionProbe.run();
+                    summary = locked ? admitted(generation) : overlapping();
+                }
+            } catch (VirtualMachineError fatal) {
+                if (!(fatal instanceof StackOverflowError)) {
+                    log.error("Follow-up scheduler stopped by a virtual machine error; no later tick runs until "
+                            + "restart; exceptionClass={}", fatal.getClass().getName());
+                    throw fatal;
+                }
+                log.error("Follow-up scheduler tick failed; exceptionClass={}", fatal.getClass().getName());
+                notifyObservers(FollowUpTickObserver::onTickFailed, generation);
+                return;
+            } catch (RuntimeException | Error exception) {
+                log.error("Follow-up scheduler tick failed; exceptionClass={}", exception.getClass().getName());
+                notifyObservers(FollowUpTickObserver::onTickFailed, generation);
+                return;
+            }
+            TickSummary told = summary;
+            notifyObservers(observer -> observer.onTick(told), generation);
         } finally {
             if (locked) {
                 tickLock.unlock();
@@ -159,36 +188,15 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
         }
     }
 
-    private void tickAndNotify(long stopsAtStart) {
-        TickSummary summary;
-        try {
-            summary = tick();
-        } catch (VirtualMachineError fatal) {
-            if (!(fatal instanceof StackOverflowError)) {
-                log.error("Follow-up scheduler stopped by a virtual machine error; no later tick runs until restart; "
-                        + "exceptionClass={}", fatal.getClass().getName());
-                throw fatal;
-            }
-            log.error("Follow-up scheduler tick failed; exceptionClass={}", fatal.getClass().getName());
-            notifyObservers(FollowUpTickObserver::onTickFailed, stopsAtStart);
-            return;
-        } catch (RuntimeException | Error exception) {
-            log.error("Follow-up scheduler tick failed; exceptionClass={}", exception.getClass().getName());
-            notifyObservers(FollowUpTickObserver::onTickFailed, stopsAtStart);
-            return;
-        }
-        notifyObservers(observer -> observer.onTick(summary), stopsAtStart);
-    }
-
     /**
      * Each observer guards itself; this is the last resort, under the same rule as the tick: only a virtual machine
      * error other than a stack overflow escapes, and only after it is logged, so one observer never stops another or
-     * cancels later ticks. No observer is told once a stop has begun since the tick started, checked before each one,
-     * so a stop that timed out while an earlier observer ran, or a restart after it, stops the rest (issue 545).
+     * cancels later ticks. Before each observer the stop generation is checked, so after a stop, even one that timed
+     * out while an earlier observer ran or was followed by a restart, no further observer is told (issue 545).
      */
-    private void notifyObservers(Consumer<FollowUpTickObserver> notification, long stopsAtStart) {
+    private void notifyObservers(Consumer<FollowUpTickObserver> notification, long generation) {
         for (FollowUpTickObserver observer : observers) {
-            if (stopping || stops.get() != stopsAtStart) {
+            if (stopped(generation)) {
                 log.debug("Follow-up tick observers not told; the scheduler stopped during the tick");
                 return;
             }
@@ -211,6 +219,27 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
      * @throws IllegalStateException when called inside a tenant scope
      */
     public TickSummary tick() {
+        long generation = stops.get();
+        TickSummary refused = refusal(generation);
+        if (refused != null) {
+            return refused;
+        }
+        if (!tickLock.tryLock()) {
+            return overlapping();
+        }
+        try {
+            return admitted(generation);
+        } finally {
+            tickLock.unlock();
+        }
+    }
+
+    /**
+     * Why a tick of this generation must not even try the lock, or null when it may.
+     *
+     * @throws IllegalStateException when called inside a tenant scope
+     */
+    private TickSummary refusal(long generation) {
         if (!properties.generationActive() && !properties.processingActive()) {
             // Neither stage would do anything, so no tenant is listed and no maintenance capability is signed.
             return TickSummary.idle(TickSummary.Outcome.DISABLED);
@@ -218,20 +247,22 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
         if (contexts.currentTenantId().isPresent()) {
             throw new IllegalStateException("The follow-up scheduler must start without a tenant scope");
         }
-        long stopsAtStart = stops.get();
-        if (stopping) {
-            return TickSummary.idle(TickSummary.Outcome.STOPPED);
-        }
-        if (!tickLock.tryLock()) {
-            log.debug("Follow-up scheduler tick skipped; the previous tick is still running");
-            return TickSummary.idle(TickSummary.Outcome.OVERLAPPING);
-        }
-        try {
-            return stopping || stops.get() != stopsAtStart ? TickSummary.idle(TickSummary.Outcome.STOPPED)
-                    : runTick(stopsAtStart);
-        } finally {
-            tickLock.unlock();
-        }
+        return stopped(generation) ? TickSummary.idle(TickSummary.Outcome.STOPPED) : null;
+    }
+
+    /** Runs the tick under the lock the caller holds, unless a stop began since the generation was taken. */
+    private TickSummary admitted(long generation) {
+        return stopped(generation) ? TickSummary.idle(TickSummary.Outcome.STOPPED) : runTick(generation);
+    }
+
+    private static TickSummary overlapping() {
+        log.debug("Follow-up scheduler tick skipped; the previous tick is still running");
+        return TickSummary.idle(TickSummary.Outcome.OVERLAPPING);
+    }
+
+    /** Whether a stop is in progress or has happened since {@code generation} was taken, a restart included. */
+    private boolean stopped(long generation) {
+        return stopping || stops.get() != generation;
     }
 
     private TickSummary runTick(long stopsAtStart) {
@@ -247,7 +278,7 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
         Tally tally = new Tally();
         boolean cutShort = false;
         for (TenantId tenantId : page) {
-            if (stopping || stops.get() != stopsAtStart || !clock.instant().isBefore(deadline)) {
+            if (stopped(stopsAtStart) || !clock.instant().isBefore(deadline)) {
                 cutShort = true;
                 break;
             }
@@ -354,7 +385,9 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     /**
      * Schedules no further tick, starts no new tenant and waits up to the shutdown timeout for a running tick and its
      * observers; a tick still running after that is left to finish its tenant on its own thread, never interrupted, and
-     * its claims to their leases. A tick that ends after this call began tells no observer.
+     * its claims to their leases. A tick that ends after this call began tells no further observer. An observer already
+     * running when the wait times out is not interrupted either: its write may then meet a closing datasource, and the
+     * run row observer counts and logs that as a failed write (issue 545). Waiting longer would make shutdown unbounded.
      */
     @Override
     public synchronized void stop() {
@@ -380,6 +413,16 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     @Override
     public boolean isRunning() {
         return running;
+    }
+
+    /** Whether a thread, such as {@link #stop()}, is waiting for the tick lock. For tests. */
+    boolean waitingForTickLock() {
+        return tickLock.hasQueuedThreads();
+    }
+
+    /** Runs right after a scheduled tick's one attempt at the tick lock. A seam for tests; nothing by default. */
+    void onAdmissionAttempt(Runnable probe) {
+        admissionProbe = Objects.requireNonNull(probe);
     }
 
     /** Whether fixed-delay ticks are scheduled on the scheduler's own thread. */
