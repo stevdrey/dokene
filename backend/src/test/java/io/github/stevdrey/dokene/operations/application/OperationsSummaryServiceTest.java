@@ -47,6 +47,7 @@ class OperationsSummaryServiceTest {
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final Logger logger = (Logger) LoggerFactory.getLogger(OperationsSummaryService.class);
     private OperationsSummaryService service;
+    private Level levelBefore;
 
     @BeforeEach
     void setUp() {
@@ -61,11 +62,15 @@ class OperationsSummaryServiceTest {
                 telemetry, jdbc, transactions);
         logs.start();
         logger.addAppender(logs);
+        // The line that replaces the second warning is a debug line, so it is only seen at this level.
+        levelBefore = logger.getLevel();
+        logger.setLevel(Level.DEBUG);
     }
 
     @AfterEach
     void tearDown() {
         logger.detachAppender(logs);
+        logger.setLevel(levelBefore);
     }
 
     @Test
@@ -78,8 +83,8 @@ class OperationsSummaryServiceTest {
         assertThat(warnings()).noneMatch(line -> line.startsWith(PROVIDER_HEALTH_LINE));
         assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.DEBUG)
                 .extracting(ILoggingEvent::getFormattedMessage)
-                .allMatch(line -> !line.startsWith(PROVIDER_HEALTH_LINE)
-                        || line.endsWith("exceptionClass=" + QueryTimeoutException.class.getName()));
+                .filteredOn(line -> line.startsWith(PROVIDER_HEALTH_LINE))
+                .containsExactly(PROVIDER_HEALTH_LINE + ", exceptionClass=" + QueryTimeoutException.class.getName());
         assertThat(unavailable()).isEqualTo(1);
     }
 

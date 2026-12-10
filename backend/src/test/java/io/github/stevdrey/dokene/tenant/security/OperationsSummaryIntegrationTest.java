@@ -395,7 +395,11 @@ class OperationsSummaryIntegrationTest {
         IdentityId viewer = member(tenantA, TenantRole.VIEWER);
         double unavailableBefore = sectionReads(section, "UNAVAILABLE");
         double storeFailuresBefore = providerHealthStoreReadFailures();
-        logs.list.clear();
+        int logsBefore;
+        synchronized (logs) {
+            // Logback appends under the appender's own lock; other application threads may log meanwhile.
+            logsBefore = logs.list.size();
+        }
 
         String body;
         try (Connection other = migrationConnection()) {
@@ -416,11 +420,18 @@ class OperationsSummaryIntegrationTest {
         assertThat(body).contains("\"" + section + "\":{\"availability\":\"UNAVAILABLE\"}");
         assertThat(sectionReads(section, "UNAVAILABLE")).isEqualTo(unavailableBefore + 1);
         // The feature's own log lines hold closed values and class names only.
-        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+        List<ILoggingEvent> logged;
+        synchronized (logs) {
+            logged = List.copyOf(logs.list.subList(logsBefore, logs.list.size()));
+        }
+        assertThat(logged).extracting(ILoggingEvent::getFormattedMessage)
                 .noneMatch(line -> line.contains(tenantA.id().value().toString()));
         // One failed read is one warning (issue 545). The provider health store already logs and counts its own read
         // failure, so the summary adds no second line; that store meter still moves, because the read really failed.
-        List<String> warnings = logs.list.stream().filter(event -> event.getLevel() == Level.WARN)
+        // MockMvc serves the request on this thread, so a warning of another application thread is not counted.
+        String requestThread = Thread.currentThread().getName();
+        List<String> warnings = logged.stream().filter(event -> event.getLevel() == Level.WARN)
+                .filter(event -> requestThread.equals(event.getThreadName()))
                 .map(ILoggingEvent::getFormattedMessage).toList();
         if (section.equals("providerHealth")) {
             assertThat(warnings).singleElement().asString()

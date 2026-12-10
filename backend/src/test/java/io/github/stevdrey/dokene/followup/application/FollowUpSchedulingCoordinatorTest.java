@@ -694,6 +694,63 @@ class FollowUpSchedulingCoordinatorTest {
         assertThat(pool.writes).hasValue(1);
     }
 
+    /** Issue 545: the stop is checked before each observer, so one that begins after a stop is not told. */
+    @Test
+    void anObserverStartingAfterStopIsNotTold() {
+        tenants(1);
+        RecordingObserver later = new RecordingObserver();
+        List<FollowUpSchedulingCoordinator> self = new ArrayList<>();
+        FollowUpTickObserver stopping = new FollowUpTickObserver() {
+            @Override
+            public void onTick(TickSummary summary) {
+                // The tick lock is reentrant, so this stop does not wait; it stands for one that timed out meanwhile.
+                self.getFirst().stop();
+            }
+
+            @Override
+            public void onTickFailed() {
+            }
+        };
+        FollowUpSchedulingCoordinator coordinator = observed(tenants, properties(true, true, true, 10, 5), stopping,
+                later);
+        self.add(coordinator);
+        coordinator.start();
+
+        coordinator.scheduledTick();
+
+        assertThat(coordinator.isRunning()).isFalse();
+        assertThat(later.summaries).isEmpty();
+        assertThat(later.failures).isZero();
+    }
+
+    /** Issue 545: a tick that outlives a timed-out stop and a restart tells nobody, as the stop count moved. */
+    @Test
+    void aTickOutlivingARestartNotifiesNobody() throws Exception {
+        tenants(1);
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        blockFirstScan(inside, release);
+        RecordingObserver observer = new RecordingObserver();
+        FollowUpSchedulingCoordinator coordinator = observed(tenants, new FollowUpSchedulerProperties(true, true, true,
+                null, 10, 5, null, Duration.ofMillis(50), null), observer);
+        coordinator.start();
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<?> tick = executor.submit(coordinator::scheduledTick);
+            assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+            coordinator.stop();
+            // Restarted while the old tick is still in its first tenant.
+            coordinator.start();
+            release.countDown();
+            tick.get(10, TimeUnit.SECONDS);
+        } finally {
+            coordinator.stop();
+        }
+
+        assertThat(observer.summaries).isEmpty();
+        assertThat(observer.failures).isZero();
+    }
+
     private void blockFirstScan(CountDownLatch inside, CountDownLatch release) {
         when(generator.generate(any())).thenAnswer(invocation -> {
             inside.countDown();

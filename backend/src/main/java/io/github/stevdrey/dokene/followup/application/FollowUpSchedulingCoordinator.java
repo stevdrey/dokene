@@ -147,9 +147,11 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
      * shutting down. When another tick holds the lock, {@link #tick()} answers {@code OVERLAPPING} as before.
      */
     void scheduledTick() {
+        // Captured first, so a stop, even one followed by a restart, keeps this tick from telling anyone.
+        long stopsAtStart = stops.get();
         boolean locked = tickLock.tryLock();
         try {
-            tickAndNotify();
+            tickAndNotify(stopsAtStart);
         } finally {
             if (locked) {
                 tickLock.unlock();
@@ -157,7 +159,7 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
         }
     }
 
-    private void tickAndNotify() {
+    private void tickAndNotify(long stopsAtStart) {
         TickSummary summary;
         try {
             summary = tick();
@@ -168,27 +170,28 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
                 throw fatal;
             }
             log.error("Follow-up scheduler tick failed; exceptionClass={}", fatal.getClass().getName());
-            notifyObservers(FollowUpTickObserver::onTickFailed);
+            notifyObservers(FollowUpTickObserver::onTickFailed, stopsAtStart);
             return;
         } catch (RuntimeException | Error exception) {
             log.error("Follow-up scheduler tick failed; exceptionClass={}", exception.getClass().getName());
-            notifyObservers(FollowUpTickObserver::onTickFailed);
+            notifyObservers(FollowUpTickObserver::onTickFailed, stopsAtStart);
             return;
         }
-        notifyObservers(observer -> observer.onTick(summary));
+        notifyObservers(observer -> observer.onTick(summary), stopsAtStart);
     }
 
     /**
      * Each observer guards itself; this is the last resort, under the same rule as the tick: only a virtual machine
      * error other than a stack overflow escapes, and only after it is logged, so one observer never stops another or
-     * cancels later ticks. Nobody is told once shutdown has started (issue 545).
+     * cancels later ticks. No observer is told once a stop has begun since the tick started, checked before each one,
+     * so a stop that timed out while an earlier observer ran, or a restart after it, stops the rest (issue 545).
      */
-    private void notifyObservers(Consumer<FollowUpTickObserver> notification) {
-        if (stopping) {
-            log.debug("Follow-up tick observers not told; the scheduler is stopping");
-            return;
-        }
+    private void notifyObservers(Consumer<FollowUpTickObserver> notification, long stopsAtStart) {
         for (FollowUpTickObserver observer : observers) {
+            if (stopping || stops.get() != stopsAtStart) {
+                log.debug("Follow-up tick observers not told; the scheduler stopped during the tick");
+                return;
+            }
             try {
                 notification.accept(observer);
             } catch (RuntimeException | Error failure) {
