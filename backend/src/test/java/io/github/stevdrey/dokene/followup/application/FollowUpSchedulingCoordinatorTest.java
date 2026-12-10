@@ -21,8 +21,12 @@ import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordina
 import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordinator.TickSummary.Outcome;
 import io.github.stevdrey.dokene.followup.domain.FollowUpWorkAttemptResult;
 import io.github.stevdrey.dokene.followup.domain.FollowUpWorkerId;
+import io.github.stevdrey.dokene.operations.application.OperationsTelemetry;
+import io.github.stevdrey.dokene.operations.application.SchedulerRunRecorder;
+import io.github.stevdrey.dokene.operations.application.SchedulerRunStore;
 import io.github.stevdrey.dokene.tenant.application.ScopedValueTenantContextProvider;
 import io.github.stevdrey.dokene.tenant.domain.TenantId;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,6 +39,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +47,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 
 class FollowUpSchedulingCoordinatorTest {
     private static final Instant NOW = Instant.parse("2026-11-27T12:00:00Z");
@@ -598,8 +604,139 @@ class FollowUpSchedulingCoordinatorTest {
                 + "no later tick runs until restart; exceptionClass=java.lang.OutOfMemoryError");
     }
 
+    /**
+     * Issue 545: a tick that ends while {@code stop()} waits for it writes no run row, so nothing reaches the pool that
+     * closes once the lifecycle has stopped, and the run row observer logs no warning.
+     */
+    @Test
+    void aTickEndingWhileTheSchedulerStopsWritesNoRunRow() throws Exception {
+        tenants(2);
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        blockFirstScan(inside, release);
+        ClosingRunStore pool = new ClosingRunStore();
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        FollowUpSchedulingCoordinator coordinator = observed(tenants, properties(true, true, true, 10, 5),
+                new SchedulerRunRecorder(pool, new OperationsTelemetry(registry)));
+        coordinator.start();
+
+        List<String> lines = logDuring(SchedulerRunRecorder.class, () -> {
+            try (var executor = Executors.newFixedThreadPool(2)) {
+                Future<?> tick = executor.submit(coordinator::scheduledTick);
+                assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+                Future<?> stop = executor.submit(() -> {
+                    coordinator.stop();
+                    // The datasource closes once every lifecycle bean has stopped.
+                    pool.close();
+                });
+                // stop() waits for the tick, which is finishing its tenant.
+                Thread.sleep(100);
+                assertThat(stop.isDone()).isFalse();
+                release.countDown();
+                stop.get(10, TimeUnit.SECONDS);
+                tick.get(10, TimeUnit.SECONDS);
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        });
+
+        assertThat(pool.writes).hasValue(0);
+        assertThat(lines).noneMatch(line -> line.startsWith("Scheduler run not recorded"));
+        assertThat(registry.counter("dokene.operations.run.record.failures").count()).isZero();
+    }
+
+    /** Issue 545: a tick that outlives a timed-out stop finishes after the pool closed and still writes nothing. */
+    @Test
+    void aTickOutlivingATimedOutStopWritesNoRunRow() throws Exception {
+        tenants(1);
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        blockFirstScan(inside, release);
+        ClosingRunStore pool = new ClosingRunStore();
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        FollowUpSchedulingCoordinator coordinator = observed(tenants, new FollowUpSchedulerProperties(true, true, true,
+                null, 10, 5, null, Duration.ofMillis(50), null),
+                new SchedulerRunRecorder(pool, new OperationsTelemetry(registry)));
+        coordinator.start();
+
+        List<String> lines = logDuring(SchedulerRunRecorder.class, () -> {
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                Future<?> tick = executor.submit(coordinator::scheduledTick);
+                assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+                coordinator.stop();
+                pool.close();
+                release.countDown();
+                tick.get(10, TimeUnit.SECONDS);
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        });
+
+        assertThat(pool.writes).hasValue(0);
+        assertThat(lines).noneMatch(line -> line.startsWith("Scheduler run not recorded"));
+        assertThat(registry.counter("dokene.operations.run.record.failures").count()).isZero();
+    }
+
+    /** Observers still hear of a tick that ran before any stop, and the run row is written then. */
+    @Test
+    void aTickBeforeShutdownStillWritesItsRunRow() {
+        tenants(1);
+        ClosingRunStore pool = new ClosingRunStore();
+        FollowUpSchedulingCoordinator coordinator = observed(tenants, properties(true, true, true, 10, 5),
+                new SchedulerRunRecorder(pool, new OperationsTelemetry(null)));
+        coordinator.start();
+        try {
+            coordinator.scheduledTick();
+        } finally {
+            coordinator.stop();
+        }
+
+        assertThat(pool.writes).hasValue(1);
+    }
+
+    private void blockFirstScan(CountDownLatch inside, CountDownLatch release) {
+        when(generator.generate(any())).thenAnswer(invocation -> {
+            inside.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return new FollowUpCandidateGeneration(invocation.getArgument(0), NOW,
+                    FollowUpCandidateGeneration.Outcome.SCANNED, List.of(), false);
+        });
+    }
+
+    /** A run store over a pool that refuses every connection once closed, as a shut down datasource does. */
+    private static final class ClosingRunStore implements SchedulerRunStore {
+        private volatile boolean closed;
+        private final AtomicInteger writes = new AtomicInteger();
+
+        void close() {
+            closed = true;
+        }
+
+        @Override
+        public void record(RunOutcome outcome, boolean cutShort) {
+            writes.incrementAndGet();
+            if (closed) {
+                throw new CannotGetJdbcConnectionException("the pool is closed");
+            }
+        }
+
+        @Override
+        public SchedulerRun read() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Duration> sinceLastRan() {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     private static List<String> coordinatorLogDuring(Runnable action) {
-        Logger logger = (Logger) LoggerFactory.getLogger(FollowUpSchedulingCoordinator.class);
+        return logDuring(FollowUpSchedulingCoordinator.class, action);
+    }
+
+    private static List<String> logDuring(Class<?> source, Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(source);
         ListAppender<ILoggingEvent> events = new ListAppender<>();
         events.start();
         logger.addAppender(events);

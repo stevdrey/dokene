@@ -70,11 +70,14 @@ import org.springframework.web.util.pattern.PathPatternParser;
 @SpringBootTest(properties = "dokene.ai.provider=fake")
 class TenantSelectionProblemIntegrationTest {
     private static final String PROBLEM = "application/problem+json";
-    private static final List<String> PHASE_3_MODULES = List.of(
+    /**
+     * Modules whose {@code /api} routes are owned by a tenant-selection responder of their own: the Phase 3 modules,
+     * and {@code operations}, which is Phase 4 but owns its error bodies too (every refusal on its routes is empty, ADR
+     * 0042).
+     */
+    private static final List<String> MODULES_WITH_TENANT_SELECTION_RESPONDER = List.of(
             "io.github.stevdrey.dokene.messaging.", "io.github.stevdrey.dokene.integration.",
-            "io.github.stevdrey.dokene.template.",
-            // Not Phase 3, but it owns its error bodies too: every refusal on its routes is empty (ADR 0042).
-            "io.github.stevdrey.dokene.operations.");
+            "io.github.stevdrey.dokene.template.", "io.github.stevdrey.dokene.operations.");
     private static final String UUID_SAMPLE = "00000000-0000-4000-8000-000000000000";
     private static final List<String> PATH_SAMPLES = List.of("sample", UUID_SAMPLE, "0");
     private static final String INVALID_INPUT =
@@ -257,7 +260,7 @@ class TenantSelectionProblemIntegrationTest {
         Map<String, List<String>> claimedOther = new TreeMap<>();
         int phase3Handlers = 0;
         for (Map.Entry<RequestMappingInfo, HandlerMethod> handler : handlerMappings.getHandlerMethods().entrySet()) {
-            boolean phase3 = isPhase3Module(handler.getValue().getBeanType());
+            boolean phase3 = ownsTenantSelectionResponder(handler.getValue().getBeanType());
             List<String> methods = effectiveMethods(handler.getKey());
             for (PathPattern pattern : handler.getKey().getPathPatternsCondition().getPatterns()) {
                 if (!pattern.getPatternString().startsWith("/api/")) {
@@ -385,8 +388,9 @@ class TenantSelectionProblemIntegrationTest {
         }
     }
 
-    private static boolean isPhase3Module(Class<?> controller) {
-        return PHASE_3_MODULES.stream().anyMatch(module -> controller.getPackageName().startsWith(module));
+    private static boolean ownsTenantSelectionResponder(Class<?> controller) {
+        return MODULES_WITH_TENANT_SELECTION_RESPONDER.stream()
+                .anyMatch(module -> controller.getPackageName().startsWith(module));
     }
 
     private static void expectEmpty(ResultActions result, int status) throws Exception {

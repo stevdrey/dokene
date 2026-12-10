@@ -44,7 +44,8 @@ import org.springframework.stereotype.Service;
  *       long tick never delays the application's other scheduled jobs.</li>
  *   <li><b>One tick at a time.</b> A tick that starts while another runs in this instance does nothing.</li>
  *   <li><b>Graceful shutdown.</b> Stopping starts no new tenant and waits up to {@code shutdown-timeout} for the
- *       tenant in progress. Anything cut short is recovered by lease expiry (ADR 0037, ADR 0039).</li>
+ *       tenant in progress. Anything cut short is recovered by lease expiry (ADR 0037, ADR 0039). A tick that ends
+ *       once stopping has begun tells no observer, so none writes while the datasource shuts down.</li>
  * </ul>
  *
  * <p>Nothing here approves, creates or sends a message. The handler decides what processing an item means; in Phase 4
@@ -140,8 +141,23 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
      * A tick on the scheduler's own thread. A throwable escaping it would silently cancel every later tick, so only a
      * virtual machine error other than a stack overflow does, and only after it is logged; the processor has already
      * recorded an unknown outcome for a handler's error.
+     *
+     * <p>The tick lock is held until the observers are told (issue 545), so {@link #stop()} also waits for their
+     * writes; once shutdown has started they are not told at all, so no observer write can reach a datasource that is
+     * shutting down. When another tick holds the lock, {@link #tick()} answers {@code OVERLAPPING} as before.
      */
     void scheduledTick() {
+        boolean locked = tickLock.tryLock();
+        try {
+            tickAndNotify();
+        } finally {
+            if (locked) {
+                tickLock.unlock();
+            }
+        }
+    }
+
+    private void tickAndNotify() {
         TickSummary summary;
         try {
             summary = tick();
@@ -165,9 +181,13 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     /**
      * Each observer guards itself; this is the last resort, under the same rule as the tick: only a virtual machine
      * error other than a stack overflow escapes, and only after it is logged, so one observer never stops another or
-     * cancels later ticks.
+     * cancels later ticks. Nobody is told once shutdown has started (issue 545).
      */
     private void notifyObservers(Consumer<FollowUpTickObserver> notification) {
+        if (stopping) {
+            log.debug("Follow-up tick observers not told; the scheduler is stopping");
+            return;
+        }
         for (FollowUpTickObserver observer : observers) {
             try {
                 notification.accept(observer);
@@ -329,9 +349,9 @@ public class FollowUpSchedulingCoordinator implements SmartLifecycle {
     }
 
     /**
-     * Schedules no further tick, starts no new tenant and waits up to the shutdown timeout for a running tick; a tick
-     * still running after that is left to finish its tenant on its own thread, never interrupted, and its claims to
-     * their leases.
+     * Schedules no further tick, starts no new tenant and waits up to the shutdown timeout for a running tick and its
+     * observers; a tick still running after that is left to finish its tenant on its own thread, never interrupted, and
+     * its claims to their leases. A tick that ends after this call began tells no observer.
      */
     @Override
     public synchronized void stop() {
