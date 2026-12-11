@@ -38,7 +38,7 @@ One uncertain send, noticed and left alone, is a SEV2. It is a SEV1 when anyone 
 ## Containment
 
 1. **Leave the message alone.** Do not cancel it, do not create a new message with the same content for the same customer, and tell the tenant's members not to. A new message is a new send: the customer could get it twice.
-2. The application already holds the line: an unknown outcome is kept and can be sent neither automatically nor by a member, and the customer's contact interval (24 hours by default) still applies to new messages.
+2. The application already holds the line: an unknown outcome is kept and can be sent neither automatically nor by a member, and the uncertain attempt itself holds the customer: for one contact interval (24 hours by default) counted from the time of the attempt, a send of any new message to that customer is refused with `409 CONTACT_FREQUENCY_EXCEEDED` ([ADR 0028](../adr/0028-manual-dispatch-claim-and-last-moment-send-gate.md) §3). That holds whatever settles the message later.
 3. If uncertain sends keep appearing, stop sending for that tenant, or for everyone, with the [kill switch](kill-switch.md). A switch does not recall a call already in flight. It stops the next ones.
 4. Keep dispatch recovery and the webhook inbox on. Both are needed to settle what is open.
 
@@ -82,8 +82,8 @@ A `409 INVALID_TRANSITION` means the message is not an uncertain send right now:
 Resolving sends nothing. Whether the customer gets a new message is a new decision by the tenant, through the normal submit and approve path:
 
 - The check found the message was received: send nothing more.
-- The check found nothing, or could not tell: the tenant may write a new message, but the application will not hold it back. The contact interval counts only messages that have a sent time, and an uncertain send that was resolved as failed has none. A new message to the same customer can be approved and sent at once, even if the uncertain one did arrive.
-- So the wait is a decision by a person. The decider sets a time before which nothing new goes to that customer: at least the tenant's contact interval, counted from the time of the uncertain attempt. Tell the tenant's owner and whoever approves there, and write it in the record. When in doubt, wait and do not send.
+- The check found nothing, or could not tell: the tenant may write a new message, and the application enforces the wait. A new message can be submitted and approved, but its send is refused with `409 CONTACT_FREQUENCY_EXCEEDED` until one contact interval has passed since the uncertain attempt. Resolving as failed does not shorten the hold, and neither does a delivery report. The refused message stays `APPROVED` and keeps the customer's one open slot until it is sent after the hold or cancelled.
+- The hold ends at the time of the uncertain attempt plus the contact interval (`DOKENE_MESSAGING_MIN_CONTACT_INTERVAL`, 24 hours by default). The time of the attempt is `startedAt` of the attempt with outcome `OUTCOME_UNKNOWN`, under `attempts` in `GET /api/messages/{messageId}`. Nobody can lift the hold early. Tell the tenant's owner when it ends, and write it in the record. The refusal does not say whether a sent message or an uncertain attempt caused it: read the customer's message list to tell.
 
 ### 5. Follow up work that was waiting on the send
 
@@ -100,7 +100,7 @@ In addition to [the shared record](README.md):
 | Delivery report | arrived and applied, or none after how long |
 | Unmatched reports in the window | count and times from the log |
 | Provider record check | who checked, time window, "found", "not found" or "cannot tell" |
-| Wait agreed for the customer | until when, and who in the tenant was told |
+| When the contact hold ends | time of the uncertain attempt plus the contact interval, and who in the tenant was told |
 | Resolution | who resolved, time, the note, the message read again as `FAILED`, the log line |
 | What the tenant decided for the customer | nothing more, or a new message with its id |
 | Whether anything was sent twice | yes or no, and how you know |
