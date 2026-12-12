@@ -4,6 +4,8 @@ Record of the tabletop run of the incident runbooks under [`docs/runbooks/`](../
 
 **Tested text and code:** the runbooks on branch `feature/468-incident-response-runbooks`, against the backend, migrations and scripts of `main` @ `57cd66e`. That commit holds lane A (A1 to A5) and B1 to B5, so it is the integrated SHA the issue asks for: B3 (the operations read model), B4 (the dashboard) and B5 (backup and restore) are all on it.
 
+**Checked again on the integrated commit:** 2026-12-10, against `main` @ `245fa9d`, which holds the runbooks themselves (B6) on top of lane A and B1 to B5. See [the check against the integrated commit](#check-against-the-integrated-commit). The rest of this record describes the run at `57cd66e` and still stands.
+
 **Run:** 2026-12-08, on a developer workstation. Everything was offline and synthetic: no production data, no provider credentials, no live send.
 
 **How each incident was walked.** Three checks for every step of every runbook:
@@ -54,6 +56,32 @@ A walk passes when every step can be carried out with what exists at `57cd66e` a
 | **Total** | **151** | **PASS** |
 
 The restore path was not run again here. Its proof is the `backup-restore-rehearsal` job of the `Script tests` workflow on `main` @ `57cd66e`, [run 48054845145](https://github.com/stevdrey/dokene/actions/runs/48054845145), conclusion success, and [the rehearsal record](issue-467-backup-restore-rehearsal.md).
+
+## Check against the integrated commit
+
+The issue asks that the runbooks be final against the integrated SHA. The first run used `57cd66e`, before the runbooks were merged. On 2026-12-10 the evidence was checked again on `main` @ `245fa9d`, the commit that merged the runbooks (PR #542).
+
+**What changed on `main` between `57cd66e` and `245fa9d`, apart from the runbooks and this record.**
+
+| Change | Does a runbook step depend on it |
+| --- | --- |
+| Embedded Tomcat 11.0.25 to 11.0.29 (PR #528) | No. No endpoint, status code or header a runbook names changed, and the staged tests below ran on it |
+| Backend image moved to the official fixed Temurin 27 images, a startup guard added, and the `-XX:-UseBASE64Intrinsics` flag removed from `compose.yaml` and the entrypoint (PR #543) | No. No runbook names the flag or the image. The settings the runbooks do name in `compose.yaml` are unchanged |
+| One new architecture test, security records, the Gitleaks ignore list, a script test | No |
+
+No file under `backend/src/main` changed: no Java source, no migration, no application setting. So every endpoint, role, setting, default, state name, log line, audit type and meter that the source check confirmed at `57cd66e` is the same at `245fa9d`.
+
+**Staged proof, run again.** The same twelve test classes, `./gradlew test` in `backend/` on `245fa9d`: 151 test cases, 0 failures, 0 errors, 0 skipped. The count for each class is the same as in the table above.
+
+**Restore path.** The `backup-restore-rehearsal` job of the `Script tests` workflow passed on `main` @ `245fa9d`, [run 48537305354](https://github.com/stevdrey/dokene/actions/runs/48537305354).
+
+**Runbook text.** The text on `245fa9d` differs from the text first walked by the six corrections of the review of PR #542 (commits `90ffa3a` and `22f9730`). Each was checked against the source when it was made: the recovery send after an outage, the manual wait after an uncertain send, the acceptance step after a reactivation, the missing audit read path, the required `Idempotency-Key` on a resolution, and the restart with an extra compose file. For the last one, `docker compose config` confirmed that an override named in `COMPOSE_FILE` is applied; no restart through the script was run with it.
+
+**Result.** The verdict table above holds on `245fa9d`. No new gap was found.
+
+**Not done in this check.** The seven walks were not read through again step by step, since neither the source nor the steps changed apart from the corrections above. No incident was staged on a running stack. The joint rehearsal is still owed, and is now part of the Phase 4 certification.
+
+**After this check.** `main` moved to `b09bee5` on 2026-12-11 (PR #553, issue [#549](https://github.com/stevdrey/dokene/issues/549)). That commit changes the send gate and the [uncertain sends](../runbooks/uncertain-sends.md) runbook: the manual wait named above is replaced by a contact hold that the application enforces, and gap G10 is closed. The check in this section covers `245fa9d` only. It was not repeated on `b09bee5`.
 
 ## The synthetic incidents
 
@@ -184,8 +212,8 @@ One drift between documents and code was seen and is not a runbook matter: spec 
 
 ## Follow ups
 
-- A first joint rehearsal by the two maintainers, as decider and executor, of T4 and T6 at least.
-- Decide G5: either let a resolution settle a claim that recovery must leave, or correct ADR 0028.
+- A first joint rehearsal by the two maintainers, as decider and executor, of T4 and T6 at least. Decided on PR #542: it is a requirement of the Phase 4 certification ([#466](https://github.com/stevdrey/dokene/issues/466)), with two tenants and a simulated provider.
+- G5, decided on PR #542: fix the product, so that an authorized operator of the tenant can resolve an eligible stale claim. Issue [#550](https://github.com/stevdrey/dokene/issues/550).
 - G10 is closed: an uncertain attempt starts a contact hold without being recorded as delivered (decided on PR #542, built in issue [#549](https://github.com/stevdrey/dokene/issues/549), ADR 0028 §3). The manual wait is gone from the runbook.
 - Decide G9: a read only way to inspect the audit trail for a tenant.
 - Bring G1, G2 and G3 to the Phase 4 certification as residual risks.
