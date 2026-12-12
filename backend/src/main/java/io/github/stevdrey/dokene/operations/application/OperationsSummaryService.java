@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -74,7 +75,7 @@ public class OperationsSummaryService {
                 read(Section.BACKLOG, () -> backlog.read(caller.tenantId(), countCap)),
                 read(Section.LAST_RUN, () -> LastRunState.decide(runs.read(), properties.lastRunStaleAfter(),
                         schedulerActiveHere)),
-                read(Section.PROVIDER_HEALTH, () -> providerHealth.read(PROVIDER)));
+                read(Section.PROVIDER_HEALTH, this::readProviderHealth));
     }
 
     private <T> Optional<T> read(Section section, Supplier<T> reader) {
@@ -84,9 +85,38 @@ public class OperationsSummaryService {
             return Optional.of(value);
         } catch (RuntimeException failure) {
             telemetry.sectionRead(section, false);
-            log.warn("Operations summary section unavailable; section={}, exceptionClass={}", section,
-                    failure.getClass().getName());
+            if (failure instanceof ReportedByReader reported) {
+                log.debug("Operations summary section unavailable; section={}, exceptionClass={}", section,
+                        reported.getCause().getClass().getName());
+            } else {
+                log.warn("Operations summary section unavailable; section={}, exceptionClass={}", section,
+                        failure.getClass().getName());
+            }
             return Optional.empty();
+        }
+    }
+
+    /**
+     * {@link ProviderHealthReader#read} already logs its own data access failure at warn and counts it on the provider
+     * health store's failure meter, so a second warning would double the line for one failure (issue 545). That meter
+     * still moves: the store really failed a read, whoever asked. Only a failure thrown by the reader itself is marked;
+     * any other failure of the section, such as the statement timeout that could not be set or a transaction that
+     * could not begin, is logged here.
+     */
+    private ProviderHealthStatus readProviderHealth() {
+        try {
+            return providerHealth.read(PROVIDER);
+        } catch (DataAccessException failure) {
+            throw new ReportedByReader(failure);
+        }
+    }
+
+    /** A section failure its reader has already logged at warn and counted. */
+    private static final class ReportedByReader extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private ReportedByReader(DataAccessException cause) {
+            super(null, cause, false, false);
         }
     }
 }

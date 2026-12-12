@@ -19,9 +19,16 @@ import com.tngtech.archunit.lang.ArchRule;
 import io.github.stevdrey.dokene.admission.archfixture.AdmissionDependsOnMessagingFixture;
 import java.util.List;
 import io.github.stevdrey.dokene.messaging.application.ProviderHealthReader;
+import io.github.stevdrey.dokene.followup.application.FollowUpBacklogReader;
+import io.github.stevdrey.dokene.followup.application.FollowUpPlatformBacklogReader;
+import io.github.stevdrey.dokene.followup.application.FollowUpSchedulerProperties;
+import io.github.stevdrey.dokene.followup.application.FollowUpSchedulingCoordinator;
+import io.github.stevdrey.dokene.followup.application.FollowUpTickObserver;
 import io.github.stevdrey.dokene.followup.application.FollowUpWorkLedgerRepository;
 import io.github.stevdrey.dokene.operations.application.LastRunState;
 import io.github.stevdrey.dokene.operations.archfixture.OperationsReachesLedgerFixture;
+import io.github.stevdrey.dokene.operations.archfixture.OperationsReachesSchedulerFixture;
+import io.github.stevdrey.dokene.operations.archfixture.OperationsUsesReadPortsFixture;
 import io.github.stevdrey.dokene.ai.application.AiDraftRequest;
 import io.github.stevdrey.dokene.ai.application.AiProvider;
 import io.github.stevdrey.dokene.ai.application.AiRecommendationRequest;
@@ -137,8 +144,24 @@ class ModuleDependencyArchitectureTest {
             .because("issue 208: the shared sliding window is used by followup and integration, so it depends on neither");
 
     private static final List<String> OPERATIONS_MAY_READ = List.of(ROOT + ".operations", ROOT + ".tenant",
-            ROOT + ".database", ROOT + ".ratelimit", ROOT + ".http", ROOT + ".followup.application",
-            ROOT + ".followup.domain", ROOT + ".messaging.domain");
+            ROOT + ".database", ROOT + ".ratelimit", ROOT + ".http", ROOT + ".messaging.domain");
+
+    /**
+     * The only {@code followup} classes the operations module may use, with their nested types (issue 545): the two
+     * backlog read ports, the tick observer port with the tick summary it receives, and the scheduler settings the
+     * summary reads. Nothing else of {@code followup.application} can claim, enqueue or process work from there.
+     */
+    private static final List<Class<?>> OPERATIONS_MAY_USE_FROM_FOLLOWUP = List.of(FollowUpBacklogReader.class,
+            FollowUpPlatformBacklogReader.class, FollowUpTickObserver.class,
+            FollowUpSchedulingCoordinator.TickSummary.class, FollowUpSchedulerProperties.class);
+
+    /** The one messaging port, with its nested status record. */
+    private static final List<Class<?>> OPERATIONS_MAY_USE_FROM_MESSAGING = List.of(ProviderHealthReader.class);
+
+    private static boolean isOrNestsIn(JavaClass javaClass, List<Class<?>> allowed) {
+        return allowed.stream().anyMatch(type -> javaClass.getName().equals(type.getName())
+                || javaClass.getName().startsWith(type.getName() + "$"));
+    }
 
     private static final ArchRule OPERATIONS_ONLY_READS = noClasses().that()
             .resideInAPackage(ROOT + ".operations..")
@@ -149,8 +172,8 @@ class ModuleDependencyArchitectureTest {
                                     && OPERATIONS_MAY_READ.stream().noneMatch(allowed ->
                                             javaClass.getPackageName().equals(allowed)
                                                     || javaClass.getPackageName().startsWith(allowed + "."))
-                                    // The one messaging port, with its nested status record.
-                                    && !javaClass.getName().startsWith(ProviderHealthReader.class.getName())))
+                                    && !isOrNestsIn(javaClass, OPERATIONS_MAY_USE_FROM_FOLLOWUP)
+                                    && !isOrNestsIn(javaClass, OPERATIONS_MAY_USE_FROM_MESSAGING)))
             .orShould().dependOnClassesThat(JavaClass.Predicates.belongToAnyOf(FollowUpWorkLedgerRepository.class,
                     MessagingProvider.class, OutboundDispatchService.class))
             .orShould().dependOnClassesThat().haveSimpleNameContaining("Dispatch")
@@ -303,6 +326,27 @@ class ModuleDependencyArchitectureTest {
 
         assertThat(OPERATIONS_ONLY_READS.evaluate(fixture).hasViolation()).isTrue();
         assertThat(NOTHING_DEPENDS_ON_OPERATIONS.evaluate(dependent).hasViolation()).isTrue();
+    }
+
+    /**
+     * Negative proof (issue 545): the read rule allows only the named read ports of {@code followup.application}, so
+     * an operations class reaching any other class of that package, here the scheduler itself, is reported.
+     */
+    @Test
+    void anOperationsClassThatReachesAnotherFollowUpApplicationClassFailsTheReadRule() {
+        JavaClasses fixture = new ClassFileImporter()
+                .importClasses(OperationsReachesSchedulerFixture.class, FollowUpSchedulingCoordinator.class);
+
+        assertThat(OPERATIONS_ONLY_READS.evaluate(fixture).getFailureReport().getDetails())
+                .anyMatch(line -> line.contains("<" + FollowUpSchedulingCoordinator.class.getName() + ">"));
+    }
+
+    /** The allowed read ports, the tick summary included, raise no violation on their own. */
+    @Test
+    void anOperationsClassThatUsesOnlyTheReadPortsPassesTheReadRule() {
+        JavaClasses fixture = new ClassFileImporter().importClasses(OperationsUsesReadPortsFixture.class);
+
+        assertThat(OPERATIONS_ONLY_READS.evaluate(fixture).hasViolation()).isFalse();
     }
 
     /** Stands for a class of another module that uses an operations type. */

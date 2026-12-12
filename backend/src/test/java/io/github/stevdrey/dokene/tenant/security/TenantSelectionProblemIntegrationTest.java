@@ -70,11 +70,14 @@ import org.springframework.web.util.pattern.PathPatternParser;
 @SpringBootTest(properties = "dokene.ai.provider=fake")
 class TenantSelectionProblemIntegrationTest {
     private static final String PROBLEM = "application/problem+json";
-    private static final List<String> PHASE_3_MODULES = List.of(
+    /**
+     * Modules whose {@code /api} routes are owned by a tenant-selection responder of their own: the Phase 3 modules,
+     * and {@code operations}, which is Phase 4 but owns its error bodies too (every refusal on its routes is empty, ADR
+     * 0042).
+     */
+    private static final List<String> MODULES_WITH_TENANT_SELECTION_RESPONDER = List.of(
             "io.github.stevdrey.dokene.messaging.", "io.github.stevdrey.dokene.integration.",
-            "io.github.stevdrey.dokene.template.",
-            // Not Phase 3, but it owns its error bodies too: every refusal on its routes is empty (ADR 0042).
-            "io.github.stevdrey.dokene.operations.");
+            "io.github.stevdrey.dokene.template.", "io.github.stevdrey.dokene.operations.");
     private static final String UUID_SAMPLE = "00000000-0000-4000-8000-000000000000";
     private static final List<String> PATH_SAMPLES = List.of("sample", UUID_SAMPLE, "0");
     private static final String INVALID_INPUT =
@@ -135,18 +138,21 @@ class TenantSelectionProblemIntegrationTest {
     }
 
     /**
-     * Every {@code /api} handler of a Phase 3 module is claimed by exactly one responder and no other handler is, so a
-     * new Phase 3 route cannot silently fall back to the empty body, an existing endpoint cannot gain one, and the
-     * filter's first-match selection never depends on bean order (Issue #222).
+     * Every {@code /api} handler of a module with a tenant-selection responder is claimed by exactly one responder and
+     * no other handler is, so a new route of such a module cannot silently fall back to the empty body, an existing
+     * endpoint cannot gain one, and the filter's first-match selection never depends on bean order (Issue #222).
      */
     @Test
-    void responderOwnershipMatchesThePhase3ControllerRoutesExactly() {
+    void responderOwnershipMatchesTheResponderModuleRoutesExactly() {
         RouteOwnership ownership = routeOwnership(registeredResponders());
-        assertThat(ownership.phase3Handlers()).as("scanned Phase 3 handlers").isGreaterThanOrEqualTo(12);
-        assertThat(ownership.unclaimedPhase3()).as("Phase 3 routes without a tenant-selection responder").isEmpty();
-        assertThat(ownership.overlappingPhase3())
-                .as("Phase 3 routes claimed by more than one tenant-selection responder").isEmpty();
-        assertThat(ownership.claimedOther()).as("non-Phase 3 routes claimed by a tenant-selection responder").isEmpty();
+        assertThat(ownership.responderHandlers()).as("scanned handlers of modules with a tenant-selection responder")
+                .isGreaterThanOrEqualTo(12);
+        assertThat(ownership.unclaimedResponderRoutes())
+                .as("responder module routes without a tenant-selection responder").isEmpty();
+        assertThat(ownership.overlappingResponderRoutes())
+                .as("responder module routes claimed by more than one tenant-selection responder").isEmpty();
+        assertThat(ownership.claimedOther()).as("routes of other modules claimed by a tenant-selection responder")
+                .isEmpty();
     }
 
     /**
@@ -165,7 +171,7 @@ class TenantSelectionProblemIntegrationTest {
 
         RouteOwnership ownership = routeOwnership(responders);
 
-        assertThat(ownership.overlappingPhase3())
+        assertThat(ownership.overlappingResponderRoutes())
                 .containsEntry("GET /api/messages",
                         List.of("/api/messages claimed by [messageRoutesTenantSelectionResponder, overlappingWildcard]"))
                 .containsEntry("GET /api/templates",
@@ -177,7 +183,7 @@ class TenantSelectionProblemIntegrationTest {
                 .allSatisfy((route, overlaps) -> assertThat(overlaps).allSatisfy(overlap -> assertThat(overlap)
                         .containsAnyOf("overlappingWildcard", "overlappingSpecific", "overlappingHead",
                                 "overlappingConstrained")));
-        assertThat(ownership.unclaimedPhase3()).isEmpty();
+        assertThat(ownership.unclaimedResponderRoutes()).isEmpty();
         assertThat(ownership.claimedOther()).isEmpty();
     }
 
@@ -252,20 +258,20 @@ class TenantSelectionProblemIntegrationTest {
     private RouteOwnership routeOwnership(Map<String, TenantSelectionRejectionResponder> responders) {
         RequestMappingHandlerMapping handlerMappings = webApplicationContext
                 .getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
-        Map<String, List<String>> unclaimedPhase3 = new TreeMap<>();
-        Map<String, List<String>> overlappingPhase3 = new TreeMap<>();
+        Map<String, List<String>> unclaimedResponderRoutes = new TreeMap<>();
+        Map<String, List<String>> overlappingResponderRoutes = new TreeMap<>();
         Map<String, List<String>> claimedOther = new TreeMap<>();
-        int phase3Handlers = 0;
+        int responderHandlers = 0;
         for (Map.Entry<RequestMappingInfo, HandlerMethod> handler : handlerMappings.getHandlerMethods().entrySet()) {
-            boolean phase3 = isPhase3Module(handler.getValue().getBeanType());
+            boolean ownedByResponder = ownsTenantSelectionResponder(handler.getValue().getBeanType());
             List<String> methods = effectiveMethods(handler.getKey());
             for (PathPattern pattern : handler.getKey().getPathPatternsCondition().getPatterns()) {
                 if (!pattern.getPatternString().startsWith("/api/")) {
                     continue;
                 }
                 List<String> paths = samplePaths(pattern);
-                if (phase3) {
-                    phase3Handlers++;
+                if (ownedByResponder) {
+                    responderHandlers++;
                 }
                 for (String method : methods) {
                     String route = method + " " + pattern.getPatternString();
@@ -274,12 +280,12 @@ class TenantSelectionProblemIntegrationTest {
                         List<String> owners = responders.entrySet().stream()
                                 .filter(responder -> responder.getValue().handles(request))
                                 .map(Map.Entry::getKey).sorted().toList();
-                        if (phase3 && owners.isEmpty()) {
-                            unclaimedPhase3.computeIfAbsent(route, ignored -> new ArrayList<>()).add(path);
-                        } else if (phase3 && owners.size() > 1) {
-                            overlappingPhase3.computeIfAbsent(route, ignored -> new ArrayList<>())
+                        if (ownedByResponder && owners.isEmpty()) {
+                            unclaimedResponderRoutes.computeIfAbsent(route, ignored -> new ArrayList<>()).add(path);
+                        } else if (ownedByResponder && owners.size() > 1) {
+                            overlappingResponderRoutes.computeIfAbsent(route, ignored -> new ArrayList<>())
                                     .add(path + " claimed by " + owners);
-                        } else if (!phase3 && !owners.isEmpty()) {
+                        } else if (!ownedByResponder && !owners.isEmpty()) {
                             claimedOther.computeIfAbsent(route, ignored -> new ArrayList<>())
                                     .add(path + " claimed by " + owners);
                         }
@@ -287,7 +293,8 @@ class TenantSelectionProblemIntegrationTest {
                 }
             }
         }
-        return new RouteOwnership(phase3Handlers, unclaimedPhase3, overlappingPhase3, claimedOther);
+        return new RouteOwnership(responderHandlers, unclaimedResponderRoutes, overlappingResponderRoutes,
+                claimedOther);
     }
 
     /**
@@ -369,8 +376,8 @@ class TenantSelectionProblemIntegrationTest {
         return PathPatternParser.defaultInstance.parse(pattern);
     }
 
-    private record RouteOwnership(int phase3Handlers, Map<String, List<String>> unclaimedPhase3,
-            Map<String, List<String>> overlappingPhase3, Map<String, List<String>> claimedOther) { }
+    private record RouteOwnership(int responderHandlers, Map<String, List<String>> unclaimedResponderRoutes,
+            Map<String, List<String>> overlappingResponderRoutes, Map<String, List<String>> claimedOther) { }
 
     /** Claims {@code pattern} on top of the registered owners, to prove an overlap cannot pass unnoticed. */
     private static final class OverlappingResponder extends ProblemJsonTenantSelectionResponder {
@@ -385,8 +392,9 @@ class TenantSelectionProblemIntegrationTest {
         }
     }
 
-    private static boolean isPhase3Module(Class<?> controller) {
-        return PHASE_3_MODULES.stream().anyMatch(module -> controller.getPackageName().startsWith(module));
+    private static boolean ownsTenantSelectionResponder(Class<?> controller) {
+        return MODULES_WITH_TENANT_SELECTION_RESPONDER.stream()
+                .anyMatch(module -> controller.getPackageName().startsWith(module));
     }
 
     private static void expectEmpty(ResultActions result, int status) throws Exception {
