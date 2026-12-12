@@ -18,8 +18,8 @@ A send attempted while Meta is down ends as an unknown outcome: the message stay
 
    | What happened | Signal |
    | --- | --- |
-   | A 2xx answer, or any 4xx that is not throttling | `SUCCESS` |
-   | HTTP 429, or a 4xx carrying a Meta throttle code of `GraphApiSendErrors` | `THROTTLED` |
+   | A 2xx answer, or any 4xx that is not sender wide throttling. Meta's pair rate limit, code 131056, is in this row, also when it comes as a 429 (issue #497, [ADR 0041](0041-shared-admission-budget.md)) | `SUCCESS` |
+   | HTTP 429, or a 4xx carrying a sender wide Meta throttle code (`GraphApiSendErrors.throttlesSender`: 4, 80007, 130429, 131048) | `THROTTLED` |
    | A 3xx or 5xx answer, a read timeout, or an I/O failure after the request started | `OUTAGE` |
    | Connection refused, connect timeout, failed TLS handshake | `OUTAGE` |
    | A local cause before any connection (secret not resolved, integration not sendable, request not buildable, deadline already used up) | none |

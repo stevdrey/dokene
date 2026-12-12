@@ -14,6 +14,8 @@ import java.util.Set;
 public final class GraphApiSendErrors {
     /** Meta throttling codes: the request was refused before sending, so another attempt later is safe. */
     private static final Set<Integer> RATE_LIMITED = Set.of(4, 80007, 130429, 131048, 131056);
+    /** Meta's limit for one sender and recipient pair: it says nothing about the sender as a whole (ADR 0041). */
+    private static final int PAIR_RATE_LIMIT = 131056;
     /** Meta "service unavailable" codes; in a 4xx the refusal is definitive, so retrying is safe. */
     private static final Set<Integer> UNAVAILABLE = Set.of(1, 2, 131000, 131016, 131057);
     private static final Set<Integer> AUTHENTICATION = Set.of(0, 3, 10, 190, 131005);
@@ -32,6 +34,17 @@ public final class GraphApiSendErrors {
         // A 5xx, a redirect or an unexpected status: Meta may already have accepted the message. No Meta error code
         // documents that a 5xx send was not taken, and there is no idempotency key, so a retry could send twice.
         return new OutcomeUnknown(Optional.empty());
+    }
+
+    /**
+     * Whether a 4xx answer throttles the sender as a whole, which pauses the tenant and degrades provider health.
+     * The pair rate limit is a rate limited failure for its message only, also when Meta sends it in a 429.
+     */
+    static boolean throttlesSender(int status, OptionalInt code) {
+        if (code.isPresent() && code.getAsInt() == PAIR_RATE_LIMIT) {
+            return false;
+        }
+        return refused(status, code).equals(new FailedTransiently(FailureCategory.RATE_LIMITED));
     }
 
     private static ProviderSendResult refused(int status, OptionalInt code) {
