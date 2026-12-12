@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -393,6 +394,12 @@ class OperationsSummaryIntegrationTest {
         item(tenantA, "PENDING", 3600, 0);
         IdentityId viewer = member(tenantA, TenantRole.VIEWER);
         double unavailableBefore = sectionReads(section, "UNAVAILABLE");
+        double storeFailuresBefore = providerHealthStoreReadFailures();
+        int logsBefore;
+        synchronized (logs) {
+            // Logback appends under the appender's own lock; other application threads may log meanwhile.
+            logsBefore = logs.list.size();
+        }
 
         String body;
         try (Connection other = migrationConnection()) {
@@ -413,9 +420,33 @@ class OperationsSummaryIntegrationTest {
         assertThat(body).contains("\"" + section + "\":{\"availability\":\"UNAVAILABLE\"}");
         assertThat(sectionReads(section, "UNAVAILABLE")).isEqualTo(unavailableBefore + 1);
         // The feature's own log lines hold closed values and class names only.
-        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
-                .anyMatch(line -> line.startsWith("Operations summary section unavailable; section="))
+        List<ILoggingEvent> logged;
+        synchronized (logs) {
+            logged = List.copyOf(logs.list.subList(logsBefore, logs.list.size()));
+        }
+        assertThat(logged).extracting(ILoggingEvent::getFormattedMessage)
                 .noneMatch(line -> line.contains(tenantA.id().value().toString()));
+        // One failed read is one warning (issue 545). The provider health store already logs and counts its own read
+        // failure, so the summary adds no second line; that store meter still moves, because the read really failed.
+        // MockMvc serves the request on this thread, so a warning of another application thread is not counted.
+        String requestThread = Thread.currentThread().getName();
+        List<String> warnings = logged.stream().filter(event -> event.getLevel() == Level.WARN)
+                .filter(event -> requestThread.equals(event.getThreadName()))
+                .map(ILoggingEvent::getFormattedMessage).toList();
+        if (section.equals("providerHealth")) {
+            assertThat(warnings).singleElement().asString()
+                    .startsWith("Provider health not readable; provider=META_WHATSAPP, errorType=");
+            assertThat(providerHealthStoreReadFailures()).isEqualTo(storeFailuresBefore + 1);
+        } else {
+            assertThat(warnings).singleElement().asString()
+                    .startsWith("Operations summary section unavailable; section=");
+            assertThat(providerHealthStoreReadFailures()).isEqualTo(storeFailuresBefore);
+        }
+    }
+
+    private double providerHealthStoreReadFailures() {
+        return meters.counter("dokene.messaging.provider.health.store.failures", "provider", "META_WHATSAPP",
+                "operation", "READ").count();
     }
 
     @Test

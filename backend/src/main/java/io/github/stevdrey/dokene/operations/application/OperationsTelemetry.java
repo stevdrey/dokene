@@ -10,7 +10,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Also a tick observer (issue 503): every scheduled tick, whatever its outcome, moves the scheduler tick meters by
- * the counts of its summary.
+ * the counts of its summary. A tick that ends once a stop has begun is not counted: the scheduler tells no observer
+ * then (issue 545).
  */
 public class OperationsTelemetry implements FollowUpTickObserver {
     private static final Logger log = LoggerFactory.getLogger(OperationsTelemetry.class);
