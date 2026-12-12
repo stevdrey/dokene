@@ -12,8 +12,8 @@ One health state for Meta WhatsApp, shared by all tenants and all instances.
 
 | What a send saw | Signal |
 | --- | --- |
-| 2xx, or a 4xx that is not throttling | Success |
-| HTTP 429, or Meta error code 4, 80007, 130429, 131048 or 131056 | Throttled |
+| 2xx, or a 4xx that is not throttling. Meta error code 131056, the pair rate limit, counts here | Success |
+| HTTP 429, or Meta error code 4, 80007, 130429 or 131048 | Throttled |
 | 3xx, 5xx, a read or connect timeout of the adapter, connection refused, TLS failure | Outage |
 | A local cause before any connection, or the dispatch deadline cut the call short | None |
 

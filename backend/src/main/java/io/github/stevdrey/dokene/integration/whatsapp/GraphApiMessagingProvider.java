@@ -146,7 +146,7 @@ public class GraphApiMessagingProvider implements MessagingProvider {
             PostOutcome outcome = secret.withValue(
                     token -> http.post(prepared.uri(), token, prepared.payload(), prepared.deadline()));
             ProviderSendResult result = classify(outcome);
-            return new Exchange(result, signal(outcome, result));
+            return new Exchange(result, signal(outcome));
         } catch (RuntimeException | Error failure) {
             // The HTTP layer never throws for transport failures, so this is ours and says nothing about Meta.
             return unsignalled(new OutcomeUnknown(Optional.empty()));
@@ -156,9 +156,10 @@ public class GraphApiMessagingProvider implements MessagingProvider {
     /**
      * What the exchange says about Meta, apart from what it means for the message. Any definitive answer shows Meta
      * was there to give it, a tenant's own refusal included; only throttling, an unusable status or no answer count
-     * against it. A local cause, or our own deadline interrupting the call, says nothing.
+     * against it. A local cause, or our own deadline interrupting the call, says nothing. The pair rate limit is
+     * about one recipient, not the sender, so it is an ordinary answer here (issue 497).
      */
-    private Optional<ProviderSignalKind> signal(PostOutcome outcome, ProviderSendResult result) {
+    private Optional<ProviderSignalKind> signal(PostOutcome outcome) {
         return switch (outcome) {
             case NotSent notSent -> notSent.connectionTried() ? Optional.of(ProviderSignalKind.OUTAGE)
                     : Optional.empty();
@@ -166,7 +167,7 @@ public class GraphApiMessagingProvider implements MessagingProvider {
             case Responded responded when responded.status() >= 200 && responded.status() < 300 ->
                     Optional.of(ProviderSignalKind.SUCCESS);
             case Responded responded when responded.status() >= 400 && responded.status() < 500 ->
-                    Optional.of(result.equals(new FailedTransiently(FailureCategory.RATE_LIMITED))
+                    Optional.of(GraphApiSendErrors.throttlesSender(responded.status(), errorCode(responded.body()))
                             ? ProviderSignalKind.THROTTLED : ProviderSignalKind.SUCCESS);
             case Responded _ -> Optional.of(ProviderSignalKind.OUTAGE);
         };
