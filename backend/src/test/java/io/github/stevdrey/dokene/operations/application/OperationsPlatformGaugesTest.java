@@ -7,6 +7,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.stevdrey.dokene.followup.application.FollowUpPlatformBacklogReader.PlatformBacklog;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.Test;
 
 class OperationsPlatformGaugesTest {
     private static final Duration REFRESH = Duration.ofSeconds(60);
+    private static final int COUNT_CAP = 100;
     private static final List<String> STATES = List.of("PENDING", "DUE", "CLAIMED", "EXPIRED_CLAIM", "RETRY_DUE",
             "EXHAUSTED");
 
@@ -47,6 +51,29 @@ class OperationsPlatformGaugesTest {
         assertThat(lastRanAge()).isEqualTo(42.0);
         assertThat(backlogReads).hasValue(1);
         assertThat(runReads).hasValue(1);
+    }
+
+    /** Issue 546. */
+    @Test
+    void aStateIsCappedFromTheCapUpAndNotBelowItForEachStateOnItsOwn() {
+        bind();
+        assertThat(capped()).containsOnly(0.0);
+
+        for (int index = 0; index < STATES.size(); index++) {
+            long[] totals = new long[STATES.size()];
+            Arrays.fill(totals, COUNT_CAP - 1);
+            totals[index] = COUNT_CAP;
+            backlog = () -> new PlatformBacklog(totals[0], totals[1], totals[2], totals[3], totals[4], totals[5],
+                    Optional.empty());
+            nanos.addAndGet(REFRESH.toNanos());
+
+            List<Double> expected = new ArrayList<>(Collections.nCopies(STATES.size(), 0.0));
+            expected.set(index, 1.0);
+            assertThat(capped()).as(STATES.get(index)).isEqualTo(expected);
+        }
+        // The signal and the totals come from the same remembered read.
+        items();
+        assertThat(backlogReads).hasValue(1 + STATES.size());
     }
 
     @Test
@@ -97,6 +124,8 @@ class OperationsPlatformGaugesTest {
 
         nanos.addAndGet(REFRESH.toNanos());
         assertThat(items()).allSatisfy(value -> assertThat(value).isNaN());
+        // Unknown is never reported as "not capped".
+        assertThat(capped()).allSatisfy(value -> assertThat(value).isNaN());
         assertThat(oldestDueAge()).isNaN();
         assertThat(failures("BACKLOG")).isEqualTo(2);
         // The other source keeps answering.
@@ -136,7 +165,7 @@ class OperationsPlatformGaugesTest {
     }
 
     private void bind() {
-        gauges = new OperationsPlatformGauges(() -> {
+        gauges = new OperationsPlatformGauges(COUNT_CAP, () -> {
             backlogReads.incrementAndGet();
             return backlog.get();
         }, () -> {
@@ -148,10 +177,15 @@ class OperationsPlatformGaugesTest {
 
     /** The backlog gauges in the order of {@link #STATES}. */
     private List<Double> items() {
-        return STATES.stream()
-                .map(state -> registry.get(OperationsPlatformGauges.BACKLOG_ITEMS).tags("state", state).gauge()
-                        .value())
-                .toList();
+        return byState(OperationsPlatformGauges.BACKLOG_ITEMS);
+    }
+
+    private List<Double> capped() {
+        return byState(OperationsPlatformGauges.BACKLOG_CAPPED);
+    }
+
+    private List<Double> byState(String meter) {
+        return STATES.stream().map(state -> registry.get(meter).tags("state", state).gauge().value()).toList();
     }
 
     private double oldestDueAge() {

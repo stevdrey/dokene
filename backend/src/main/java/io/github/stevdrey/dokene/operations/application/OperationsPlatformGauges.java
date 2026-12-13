@@ -1,5 +1,5 @@
-// ABOUTME: The platform gauges of the operations read model (issue 503, ADR 0042): backlog totals by state, the oldest
-// ABOUTME: due age and the age of the scheduler's last run. No tenant value; one read per source per refresh period.
+// ABOUTME: The platform gauges of the operations read model (issue 503, ADR 0042): backlog totals by state and whether each
+// ABOUTME: one is capped, the oldest due age and the age of the scheduler's last run. No tenant value; one read per source per refresh period.
 package io.github.stevdrey.dokene.operations.application;
 
 import io.github.stevdrey.dokene.followup.application.FollowUpPlatformBacklogReader.PlatformBacklog;
@@ -20,20 +20,25 @@ import java.util.function.ToLongFunction;
  */
 public final class OperationsPlatformGauges implements MeterBinder {
     static final String BACKLOG_ITEMS = "dokene.followup.backlog.items";
+    static final String BACKLOG_CAPPED = "dokene.followup.backlog.capped";
     static final String OLDEST_DUE_AGE = "dokene.followup.backlog.oldest.due.age";
     static final String LAST_RAN_AGE = "dokene.followup.scheduler.last.ran.age";
 
+    private final int countCap;
     private final MemoizedRead<PlatformBacklog> backlog;
     private final MemoizedRead<Optional<Duration>> sinceLastRan;
 
-    OperationsPlatformGauges(Supplier<PlatformBacklog> backlog, Supplier<Optional<Duration>> sinceLastRan,
-            Duration refresh, OperationsTelemetry telemetry) {
-        this(backlog, sinceLastRan, refresh, telemetry, System::nanoTime);
+    /** @param countCap the ceiling {@code backlog} reads its totals with; a total that reaches it is reported capped */
+    OperationsPlatformGauges(int countCap, Supplier<PlatformBacklog> backlog,
+            Supplier<Optional<Duration>> sinceLastRan, Duration refresh, OperationsTelemetry telemetry) {
+        this(countCap, backlog, sinceLastRan, refresh, telemetry, System::nanoTime);
     }
 
-    OperationsPlatformGauges(Supplier<PlatformBacklog> backlog, Supplier<Optional<Duration>> sinceLastRan,
-            Duration refresh, OperationsTelemetry telemetry, LongSupplier nanoTime) {
+    OperationsPlatformGauges(int countCap, Supplier<PlatformBacklog> backlog,
+            Supplier<Optional<Duration>> sinceLastRan, Duration refresh, OperationsTelemetry telemetry,
+            LongSupplier nanoTime) {
         Objects.requireNonNull(telemetry, "Telemetry is required");
+        this.countCap = countCap;
         this.backlog = new MemoizedRead<>(backlog, refresh, nanoTime,
                 () -> telemetry.metricsReadFailed(MetricsSource.BACKLOG));
         this.sinceLastRan = new MemoizedRead<>(sinceLastRan, refresh, nanoTime,
@@ -58,6 +63,10 @@ public final class OperationsPlatformGauges implements MeterBinder {
     private void items(MeterRegistry registry, String state, ToLongFunction<PlatformBacklog> total) {
         Gauge.builder(BACKLOG_ITEMS, this, gauges -> gauges.backlog.current()
                 .map(read -> (double) total.applyAsLong(read)).orElse(Double.NaN))
+                .tag("state", state).register(registry);
+        // The read stops at the cap, so a total equal to it means "at least this many".
+        Gauge.builder(BACKLOG_CAPPED, this, gauges -> gauges.backlog.current()
+                .map(read -> total.applyAsLong(read) >= gauges.countCap ? 1.0 : 0.0).orElse(Double.NaN))
                 .tag("state", state).register(registry);
     }
 

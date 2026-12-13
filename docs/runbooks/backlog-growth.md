@@ -39,7 +39,7 @@ A section that reads `{"availability":"UNAVAILABLE"}` (on the tab, "No disponibl
 - `Follow-up work exhausted with its attempts spent`.
 - `Scheduler run not recorded; outcome=…`. The tick ran but its record was not written, so `lastRun` may read `STALE` while work drains.
 
-**Meters**, for alerts once an export path exists (nothing reads them today): `dokene.followup.backlog.items{state}`, `dokene.followup.backlog.oldest.due.age`, `dokene.followup.scheduler.last.ran.age`, `dokene.followup.scheduler.ticks{outcome}`, `dokene.followup.scheduler.ticks.cut.short`, `dokene.followup.scheduler.tick.tenants{result}`, `dokene.operations.run.record.failures`, `dokene.operations.metrics.read.failures{source}`. No meter carries a tenant id.
+**Meters**, for alerts once an export path exists (nothing reads them today): `dokene.followup.backlog.items{state}`, `dokene.followup.backlog.capped{state}` (1 when that total reached its cap, 100,000 by default, and so means "at least this many"), `dokene.followup.backlog.oldest.due.age`, `dokene.followup.scheduler.last.ran.age`, `dokene.followup.scheduler.ticks{outcome}`, `dokene.followup.scheduler.ticks.cut.short`, `dokene.followup.scheduler.tick.tenants{result}`, `dokene.operations.run.record.failures`, `dokene.operations.metrics.read.failures{source}`. No meter carries a tenant id.
 
 ## Roles
 
