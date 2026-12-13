@@ -10,6 +10,7 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
@@ -28,18 +29,18 @@ public final class OperationsPlatformGauges implements MeterBinder {
     private final MemoizedRead<PlatformBacklog> backlog;
     private final MemoizedRead<Optional<Duration>> sinceLastRan;
 
-    /** @param countCap the ceiling {@code backlog} reads its totals with; a total that reaches it is reported capped */
-    OperationsPlatformGauges(int countCap, Supplier<PlatformBacklog> backlog,
+    /** @param countCap the ceiling given to {@code backlog}; a total that reaches it is reported capped */
+    OperationsPlatformGauges(int countCap, IntFunction<PlatformBacklog> backlog,
             Supplier<Optional<Duration>> sinceLastRan, Duration refresh, OperationsTelemetry telemetry) {
         this(countCap, backlog, sinceLastRan, refresh, telemetry, System::nanoTime);
     }
 
-    OperationsPlatformGauges(int countCap, Supplier<PlatformBacklog> backlog,
+    OperationsPlatformGauges(int countCap, IntFunction<PlatformBacklog> backlog,
             Supplier<Optional<Duration>> sinceLastRan, Duration refresh, OperationsTelemetry telemetry,
             LongSupplier nanoTime) {
         Objects.requireNonNull(telemetry, "Telemetry is required");
         this.countCap = countCap;
-        this.backlog = new MemoizedRead<>(backlog, refresh, nanoTime,
+        this.backlog = new MemoizedRead<>(() -> backlog.apply(countCap), refresh, nanoTime,
                 () -> telemetry.metricsReadFailed(MetricsSource.BACKLOG));
         this.sinceLastRan = new MemoizedRead<>(sinceLastRan, refresh, nanoTime,
                 () -> telemetry.metricsReadFailed(MetricsSource.RUN));

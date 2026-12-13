@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# ABOUTME: Captures the plans and timings of dokene.count_follow_up_backlog (V54) on a synthetic ledger (issue 546).
+# ABOUTME: Captures the plans and timings of dokene.count_follow_up_backlog (V54) on a synthetic ledger (issue 546),
 # ABOUTME: before and after V55, on the same rows. Runs in a throwaway PostgreSQL container with no network, removed on exit.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-out="${1:-$here}"
+out="${1:?Usage: capture.sh <output directory>}"
+mkdir -p "$out"
 image="$(sed -nE 's/^ *image: *(postgres:[^ ]+).*/\1/p' "$root/compose.yaml" | head -1)"
 name="dokene-issue-546-$$"
 count="SELECT * FROM dokene.count_follow_up_backlog(:'payload', :'signature', 100000);"
@@ -82,7 +83,10 @@ scenario() {
     VALUES ('capture', dokene.gen_random_bytes(32))"
   sql -d "$db" "$@" < "$here/dataset.sql"
   capture "$db" v54 "$*"
+  local started
+  started="$(date +%s%N)"
   migrate "$db" 55 55
+  echo "Applied V55 to $db in $((($(date +%s%N) - started) / 1000000)) ms" >&2
   capture "$db" v55 "$*"
 }
 

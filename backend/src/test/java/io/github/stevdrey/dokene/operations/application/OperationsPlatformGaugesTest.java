@@ -165,7 +165,8 @@ class OperationsPlatformGaugesTest {
     }
 
     private void bind() {
-        gauges = new OperationsPlatformGauges(COUNT_CAP, () -> {
+        gauges = new OperationsPlatformGauges(COUNT_CAP, cap -> {
+            assertThat(cap).isEqualTo(COUNT_CAP);
             backlogReads.incrementAndGet();
             return backlog.get();
         }, () -> {

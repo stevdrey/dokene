@@ -33,8 +33,8 @@ class OperationsConfiguration {
             PlatformTransactionManager transactionManager) {
         BoundedReadTransaction reads = new BoundedReadTransaction(jdbc, transactionManager,
                 properties.summary().readTimeout());
-        int countCap = properties.metrics().countCap();
-        return new OperationsPlatformGauges(countCap, () -> reads.read(() -> backlog.read(countCap)),
+        return new OperationsPlatformGauges(properties.metrics().countCap(),
+                countCap -> reads.read(() -> backlog.read(countCap)),
                 () -> reads.read(runs::sinceLastRan), properties.metrics().refresh(), telemetry);
     }
 

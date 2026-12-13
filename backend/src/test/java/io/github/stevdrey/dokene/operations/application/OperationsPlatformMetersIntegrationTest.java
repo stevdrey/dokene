@@ -227,6 +227,19 @@ class OperationsPlatformMetersIntegrationTest {
         assertThat(platformBacklog.read(3).due()).isZero();
         // The repository's exception translation wraps the argument check.
         assertThatThrownBy(() -> platformBacklog.read(0)).hasMessageContaining("Count cap must be positive");
+        // V54 would cut a higher cap to 100000 in silence, and a cut total would then read as not capped.
+        assertThatThrownBy(() -> platformBacklog.read(100_001)).hasMessageContaining("Count cap must be at most 100000");
+    }
+
+    /** Without this index the open state totals can scan the finished work of the whole ledger (V55, issue 546). */
+    @Test
+    void theOpenStateTotalsHaveAnIndexOfTheirOwn() throws Exception {
+        try (Connection migration = migrationConnection()) {
+            assertThat(queryInt(migration, "SELECT count(*) FROM pg_indexes WHERE schemaname = 'dokene' "
+                    + "AND tablename = 'follow_up_work_items' AND indexname = ? AND indexdef LIKE '%(state) WHERE%' "
+                    + "AND indexdef LIKE '%PENDING%' AND indexdef LIKE '%RETRY_DUE%'",
+                    "ix_follow_up_work_items_open_state")).isEqualTo(1);
+        }
     }
 
     @Test
@@ -412,7 +425,7 @@ class OperationsPlatformMetersIntegrationTest {
     /** Gauges over the real readers and the real bounded transaction, with a memo this test can move. */
     private void gauges(MeterRegistry registry) {
         BoundedReadTransaction reads = new BoundedReadTransaction(jdbc, transactionManager, Duration.ofMillis(500));
-        testGauges = new OperationsPlatformGauges(100_000, () -> reads.read(() -> platformBacklog.read(100_000)),
+        testGauges = new OperationsPlatformGauges(100_000, cap -> reads.read(() -> platformBacklog.read(cap)),
                 () -> reads.read(runs::sinceLastRan), REFRESH, applicationTelemetry, nanos::get);
         testGauges.bindTo(registry);
     }
