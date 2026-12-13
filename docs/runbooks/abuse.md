@@ -55,7 +55,7 @@ These rows are written, but nobody can read them in an incident today, see [the 
 | --- | --- |
 | One tenant hits `TENANT_MINUTE` or `TENANT_DAY` during a campaign its owner can explain | Normal use at the limit. Not an incident. Raise the limit only as a planned change |
 | `GLOBAL_MINUTE` while no single tenant is at its own limit | The platform outgrew the global cap. Planned change |
-| `TENANT_PAUSED` | Meta throttled that tenant. See [provider outage](provider-outage.md). Code 131056 is a limit for one sender and recipient pair and still pauses the whole tenant (issue #497) |
+| `TENANT_PAUSED` | Meta throttled that tenant. See [provider outage](provider-outage.md). Code 131056, the limit for one sender and recipient pair, starts no pause (issue #497) |
 | `STATE_UNAVAILABLE` | Not abuse. The budget tables could not be read or locked. Database problem |
 | Many `AUTHORIZATION_DENIED` rows for one identity across resources it has no business with | Probing. Abuse |
 | `Denial audit tracker is full` | Refused requests from very many identities. Abuse, or a broken client in a loop |

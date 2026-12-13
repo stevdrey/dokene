@@ -28,7 +28,7 @@ Section `lastRun`, field `state`:
 | `NEVER_RAN` | No tick was ever recorded |
 | `DISABLED` | The instance that answered runs no scheduler stage. It replaces only `NEVER_RAN` and `STALE` |
 
-A section that reads `{"availability":"UNAVAILABLE"}` (on the tab, "No disponible") could not be read. It is not zero and not healthy. Look for the log line `Operations summary section unavailable; section=…, exceptionClass=…` and treat the database as the suspect.
+A section that reads `{"availability":"UNAVAILABLE"}` (on the tab, "No disponible") could not be read. It is not zero and not healthy. Look for the log line `Operations summary section unavailable; section=…, exceptionClass=…`, or for `Provider health not readable; provider=…, errorType=…` when the section is `providerHealth`, and treat the database as the suspect.
 
 **Log lines** (`./scripts/dev-env.sh logs backend`):
 

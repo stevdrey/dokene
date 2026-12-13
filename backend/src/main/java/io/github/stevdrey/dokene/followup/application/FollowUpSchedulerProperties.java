@@ -20,7 +20,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param workBatchSize the most work items one tenant's processing may claim per tick; at most
  *        {@code dokene.follow-up.work.batch-size}
  * @param maxTickDuration no new tenant starts once a tick has run this long; the tenant in progress finishes
- * @param shutdownTimeout how long shutdown waits for a running tick to finish its current tenant
+ * @param shutdownTimeout how long shutdown waits for a running tick to finish its current tenant and the observers it is
+ *     telling; an observer still running after that is not interrupted (issue 545)
  * @param workerId this instance's label on its claims (ADR 0037); a random {@code dokene-…} label when not set
  */
 @ConfigurationProperties(prefix = "dokene.follow-up.scheduler")
