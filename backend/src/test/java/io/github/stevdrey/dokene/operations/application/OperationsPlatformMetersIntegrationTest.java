@@ -93,6 +93,8 @@ class OperationsPlatformMetersIntegrationTest {
             Map.entry("dokene.followup.scheduler.last.ran.age", Map.of()),
             Map.entry("dokene.followup.backlog.items", Map.of("state",
                     Set.of("PENDING", "DUE", "CLAIMED", "EXPIRED_CLAIM", "RETRY_DUE", "EXHAUSTED"))),
+            Map.entry("dokene.followup.backlog.capped", Map.of("state",
+                    Set.of("PENDING", "DUE", "CLAIMED", "EXPIRED_CLAIM", "RETRY_DUE", "EXHAUSTED"))),
             Map.entry("dokene.followup.backlog.oldest.due.age", Map.of()),
             Map.entry("dokene.operations.metrics.read.failures", Map.of("source", Set.of("BACKLOG", "RUN"))));
 
@@ -225,6 +227,8 @@ class OperationsPlatformMetersIntegrationTest {
         assertThat(platformBacklog.read(3).due()).isZero();
         // The repository's exception translation wraps the argument check.
         assertThatThrownBy(() -> platformBacklog.read(0)).hasMessageContaining("Count cap must be positive");
+        // V54 would cut a higher cap to 100000 in silence, and a cut total would then read as not capped.
+        assertThatThrownBy(() -> platformBacklog.read(100_001)).hasMessageContaining("Count cap must be at most 100000");
     }
 
     @Test
@@ -338,6 +342,9 @@ class OperationsPlatformMetersIntegrationTest {
         // dokene.operations.metrics.count-cap is 3 here: five pending items read as three.
         assertThat(pending).isEqualTo(3);
         assertThat(retryDue).isEqualTo(1);
+        assertThat(capped("PENDING")).isEqualTo(1);
+        assertThat(capped("RETRY_DUE")).isZero();
+        assertThat(capped("EXHAUSTED")).isZero();
         assertThat(oldestDueAge).isBetween(120.0, 180.0);
         assertThat(statements.onThisThread()).filteredOn(sql -> sql.contains("count_follow_up_backlog")).hasSize(1);
         assertThat(statements.onThisThread().getFirst()).contains("statement_timeout");
@@ -407,13 +414,17 @@ class OperationsPlatformMetersIntegrationTest {
     /** Gauges over the real readers and the real bounded transaction, with a memo this test can move. */
     private void gauges(MeterRegistry registry) {
         BoundedReadTransaction reads = new BoundedReadTransaction(jdbc, transactionManager, Duration.ofMillis(500));
-        testGauges = new OperationsPlatformGauges(() -> reads.read(() -> platformBacklog.read(100_000)),
+        testGauges = new OperationsPlatformGauges(100_000, cap -> reads.read(() -> platformBacklog.read(cap)),
                 () -> reads.read(runs::sinceLastRan), REFRESH, applicationTelemetry, nanos::get);
         testGauges.bindTo(registry);
     }
 
     private static double items(MeterRegistry registry, String state) {
         return registry.get("dokene.followup.backlog.items").tags("state", state).gauge().value();
+    }
+
+    private double capped(String state) {
+        return meters.get("dokene.followup.backlog.capped").tags("state", state).gauge().value();
     }
 
     private double ticks(String outcome) {
