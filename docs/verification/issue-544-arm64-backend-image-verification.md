@@ -11,7 +11,7 @@ This record is sanitized. It holds no exploit input and no credential.
 - **Run:** 2026-12-14, GitHub Actions run [49228021559](https://github.com/stevdrey/dokene/actions/runs/49228021559), attempt 1, one job per source commit below.
 - **Host:** GitHub-hosted runner `ubuntu-24.04-arm` (image version `20261207.207.1`). `uname -m` is `aarch64` and no QEMU `binfmt_misc` handler is registered, so nothing ran under emulation.
 - **Docker:** server 28.0.4 linux/arm64, buildx 0.39.1. The containerd image store was switched on for this ephemeral runner, because the classic store reports no index or manifest digest.
-- **Workflow:** `.github/workflows/issue-544-arm64-evidence.yml` at commit `2ae85a89a68cbed08d542d34ba099650910ffc25` of the issue branch, with `contents: read` only. It was a one-off and is not part of the merged change. GitHub deletes run logs after the retention period; the values below are the lasting record.
+- **Workflow:** [`.github/workflows/issue-544-arm64-evidence.yml`](https://github.com/stevdrey/dokene/blob/2ae85a89a68cbed08d542d34ba099650910ffc25/.github/workflows/issue-544-arm64-evidence.yml) at commit `2ae85a89a68cbed08d542d34ba099650910ffc25` of PR [#561](https://github.com/stevdrey/dokene/pull/561) (kept reachable by `refs/pull/561/head`), with `contents: read` only. It was a one-off and is not part of the merged change. GitHub deletes run logs after the retention period; the values below are the lasting record.
 
 ## Source
 
@@ -22,7 +22,7 @@ This record is sanitized. It holds no exploit input and no credential.
 | `backend/` tree | `949f898e30d3bb7b120dcc6b3b432751677abb2b` | `8b8c6499c9797826acde8cc04955b7359ef0aa62` |
 | `infra/docker/backend/` tree | `2eb2836afeb6ddddc9068b7e89843f9d3014b985` | `2eb2836afeb6ddddc9068b7e89843f9d3014b985` |
 
-The first commit is the one #544 names. The second shows that the later backend changes do not alter the result. Both use the same Dockerfile, guard and base image pins.
+The first commit is the one #544 names. The second shows that the later backend changes do not alter the result. Both use the same Dockerfile, guard and base image pins; the runtime stage pins `27-jre` at `sha256:3c6bf5a5c6d9365435904811c1909a6e34a6a10e9244a77443eebc9291d4f0c7`.
 
 ## Image digests
 
@@ -44,8 +44,8 @@ The images were not pushed to a registry and were discarded with the runner. A r
 | --- | --- | --- | --- | --- | --- |
 | Backend image, default environment | Temurin `27.0.1.1+4` | `aarch64` | `true` | `PATCHED` | 0 |
 | Backend image, `JAVA_TOOL_OPTIONS` emptied | Temurin `27.0.1.1+4` | `aarch64` | `true` | `PATCHED` | 0 |
-| Build stage image, pinned `27-jdk` (`sha256:efb718e7…`) | Temurin `27.0.1.1+4` | `aarch64` | `true` | `PATCHED` | 0 |
-| Negative control, unfixed `27-jre` (`sha256:acfb350b…`) | Temurin `27.0.1.0.2+1` | `aarch64` | `true` | `VULNERABLE` | 1 |
+| Build stage image, pinned `27-jdk` (`sha256:efb718e704212897cae823d91ac5cc9ce4597419c39449299faee2eadbc8294a`) | Temurin `27.0.1.1+4` | `aarch64` | `true` | `PATCHED` | 0 |
+| Negative control, unfixed `27-jre` (`sha256:acfb350b50e707addf3dcbb47f7052d1882d1e5f1670ce838a9c7838d82d4fe5`) | Temurin `27.0.1.0.2+1` | `aarch64` | `true` | `VULNERABLE` | 1 |
 
 - In both builds the guard step of each stage logged `Java4Shell guard: JVM 27.0.1.1+4 is a fixed build (27.0.1.1 or later)`.
 - `infra/docker/backend/java4shell-guard.sh` refused the unfixed arm64 JRE of the negative control (`older than 27.0.1.1`, exit 1).
