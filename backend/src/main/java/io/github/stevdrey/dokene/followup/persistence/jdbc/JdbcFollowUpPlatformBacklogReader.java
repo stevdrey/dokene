@@ -34,6 +34,9 @@ public class JdbcFollowUpPlatformBacklogReader implements FollowUpPlatformBacklo
         if (maxCount < 1) {
             throw new IllegalArgumentException("Count cap must be positive");
         }
+        if (maxCount > MAX_COUNT) {
+            throw new IllegalArgumentException("Count cap must be at most " + MAX_COUNT);
+        }
         SignedDatabaseContext capability = signer.issueMaintenanceContext(MaintenanceTask.OPERATIONS_BACKLOG);
         // The function returns no row when it refuses the capability; queryForObject raises that, so a refusal is
         // a failed read and never a backlog of zero.

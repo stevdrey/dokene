@@ -1,0 +1,194 @@
+# Scenario below_cap, schema v55: -v pending=20000 -v retry_due=5000 -v claimed=2000 -v exhausted=3000
+ server_version 
+----------------
+ 17.12
+(1 row)
+
+ shared_buffers 
+----------------
+ 128MB
+(1 row)
+
+  status   | tenants 
+-----------+---------
+ ACTIVE    |    5000
+ SUSPENDED |     100
+(2 rows)
+
+   state   |  items  
+-----------+---------
+ CLAIMED   |    2000
+ COMPLETED | 1200000
+ EXHAUSTED |    3000
+ PENDING   |   20000
+ RETRY_DUE |    5000
+(5 rows)
+
+ ledger_heap 
+-------------
+ 175 MB
+(1 row)
+
+                index                |  size   
+-------------------------------------+---------
+ ix_follow_up_work_items_available   | 1120 kB
+ ix_follow_up_work_items_covering    | 35 MB
+ ix_follow_up_work_items_lease       | 104 kB
+ ix_follow_up_work_items_open_state  | 192 kB
+ ix_follow_up_work_items_recoverable | 168 kB
+(5 rows)
+
+## Answer at max_count 100000
+-[ RECORD 1 ]------+------
+pending            | 20000
+due                | 18750
+claimed            | 2000
+expired_claims     | 500
+retry_due          | 5000
+exhausted          | 3000
+oldest_due_seconds | 25007
+
+## Eleven calls on one connection after a server restart, no instrumentation, milliseconds
+57.641 32.638 30.810 30.019 29.661 29.575 27.048 26.316 27.688 28.142 26.901
+
+## EXPLAIN (ANALYZE, BUFFERS) inside the function, force_custom_plan
+Result  (cost=8186.16..8186.17 rows=1 width=56) (actual time=28.607..28.616 rows=1 loops=1)
+  Buffers: shared hit=10274
+  InitPlan 1
+    ->  Aggregate  (cost=661.77..661.78 rows=1 width=8) (actual time=4.419..4.420 rows=1 loops=1)
+          Buffers: shared hit=19
+          ->  Limit  (cost=0.29..417.82 rows=19516 width=4) (actual time=0.058..3.241 rows=20000 loops=1)
+                Buffers: shared hit=19
+                ->  Index Only Scan using ix_follow_up_work_items_open_state on follow_up_work_items items  (cost=0.29..417.82 rows=19516 width=4) (actual time=0.057..1.699 rows=20000 loops=1)
+                      Index Cond: (state = 'PENDING'::text)
+                      Heap Fetches: 0
+                      Buffers: shared hit=19
+  InitPlan 2
+    ->  Aggregate  (cost=1283.89..1283.90 rows=1 width=8) (actual time=5.048..5.049 rows=1 loops=1)
+          Buffers: shared hit=140
+          ->  Limit  (cost=0.29..982.85 rows=24083 width=4) (actual time=0.038..3.972 rows=18750 loops=1)
+                Buffers: shared hit=140
+                ->  Index Only Scan using ix_follow_up_work_items_available on follow_up_work_items items_1  (cost=0.29..982.85 rows=24083 width=4) (actual time=0.037..2.555 rows=18750 loops=1)
+                      Index Cond: (available_at <= statement_timestamp())
+                      Heap Fetches: 0
+                      Buffers: shared hit=140
+  InitPlan 3
+    ->  Aggregate  (cost=106.40..106.41 rows=1 width=8) (actual time=0.517..0.519 rows=1 loops=1)
+          Buffers: shared hit=13
+          ->  Limit  (cost=0.28..81.80 rows=1968 width=4) (actual time=0.034..0.404 rows=2000 loops=1)
+                Buffers: shared hit=13
+                ->  Index Only Scan using ix_follow_up_work_items_lease on follow_up_work_items items_2  (cost=0.28..81.80 rows=1968 width=4) (actual time=0.033..0.256 rows=2000 loops=1)
+                      Heap Fetches: 0
+                      Buffers: shared hit=13
+  InitPlan 4
+    ->  Aggregate  (cost=67.06..67.07 rows=1 width=8) (actual time=0.178..0.179 rows=1 loops=1)
+          Buffers: shared hit=13
+          ->  Limit  (cost=0.28..67.05 rows=1 width=4) (actual time=0.020..0.149 rows=500 loops=1)
+                Buffers: shared hit=13
+                ->  Index Only Scan using ix_follow_up_work_items_lease on follow_up_work_items items_3  (cost=0.28..67.05 rows=1 width=4) (actual time=0.020..0.111 rows=500 loops=1)
+                      Index Cond: (lease_expires_at < statement_timestamp())
+                      Heap Fetches: 0
+                      Buffers: shared hit=13
+  InitPlan 5
+    ->  Aggregate  (cost=161.74..161.75 rows=1 width=8) (actual time=1.059..1.060 rows=1 loops=1)
+          Buffers: shared hit=8
+          ->  Limit  (cost=0.29..102.80 rows=4715 width=4) (actual time=0.026..0.776 rows=5000 loops=1)
+                Buffers: shared hit=8
+                ->  Index Only Scan using ix_follow_up_work_items_open_state on follow_up_work_items items_4  (cost=0.29..102.80 rows=4715 width=4) (actual time=0.025..0.401 rows=5000 loops=1)
+                      Index Cond: (state = 'RETRY_DUE'::text)
+                      Heap Fetches: 0
+                      Buffers: shared hit=8
+  InitPlan 6
+    ->  Aggregate  (cost=169.97..169.98 rows=1 width=8) (actual time=0.750..0.751 rows=1 loops=1)
+          Buffers: shared hit=21
+          ->  Limit  (cost=0.28..131.02 rows=3116 width=4) (actual time=0.041..0.583 rows=3000 loops=1)
+                Buffers: shared hit=21
+                ->  Index Only Scan using ix_follow_up_work_items_recoverable on follow_up_work_items items_5  (cost=0.28..131.02 rows=3116 width=4) (actual time=0.040..0.363 rows=3000 loops=1)
+                      Heap Fetches: 0
+                      Buffers: shared hit=21
+  InitPlan 7
+    ->  Aggregate  (cost=5735.25..5735.27 rows=1 width=8) (actual time=16.628..16.629 rows=1 loops=1)
+          Buffers: shared hit=10060
+          ->  Nested Loop  (cost=0.29..5722.75 rows=5000 width=8) (actual time=0.027..16.039 rows=4887 loops=1)
+                Buffers: shared hit=10060
+                ->  Seq Scan on tenants  (cost=0.00..122.75 rows=5000 width=16) (actual time=0.007..1.322 rows=5000 loops=1)
+                      Filter: ((status)::text = 'ACTIVE'::text)
+                      Rows Removed by Filter: 100
+                      Buffers: shared hit=59
+                ->  Limit  (cost=0.29..1.11 rows=1 width=8) (actual time=0.002..0.002 rows=1 loops=5000)
+                      Buffers: shared hit=10001
+                      ->  Index Only Scan using ix_follow_up_work_items_available on follow_up_work_items items_6  (cost=0.29..4.39 rows=5 width=8) (actual time=0.002..0.002 rows=1 loops=5000)
+                            Index Cond: ((tenant_id = tenants.id) AND (available_at <= statement_timestamp()))
+                            Heap Fetches: 0
+                            Buffers: shared hit=10001
+
+## EXPLAIN (ANALYZE, BUFFERS) inside the function, force_generic_plan
+Result  (cost=6042.10..6042.11 rows=1 width=56) (actual time=47.909..47.924 rows=1 loops=1)
+  Buffers: shared hit=10274
+  InitPlan 1
+    ->  Aggregate  (cost=66.45..66.46 rows=1 width=8) (actual time=10.080..10.081 rows=1 loops=1)
+          Buffers: shared hit=19
+          ->  Limit  (cost=0.29..42.05 rows=1952 width=4) (actual time=0.100..7.468 rows=20000 loops=1)
+                Buffers: shared hit=19
+                ->  Index Only Scan using ix_follow_up_work_items_open_state on follow_up_work_items items  (cost=0.29..417.82 rows=19516 width=4) (actual time=0.098..4.108 rows=20000 loops=1)
+                      Index Cond: (state = 'PENDING'::text)
+                      Heap Fetches: 0
+                      Buffers: shared hit=19
+  InitPlan 2
+    ->  Aggregate  (cost=128.63..128.64 rows=1 width=8) (actual time=10.411..10.413 rows=1 loops=1)
+          Buffers: shared hit=140
+          ->  Limit  (cost=0.29..98.53 rows=2408 width=4) (actual time=0.091..8.128 rows=18750 loops=1)
+                Buffers: shared hit=140
+                ->  Index Only Scan using ix_follow_up_work_items_available on follow_up_work_items items_1  (cost=0.29..982.85 rows=24083 width=4) (actual time=0.089..5.142 rows=18750 loops=1)
+                      Index Cond: (available_at <= statement_timestamp())
+                      Heap Fetches: 0
+                      Buffers: shared hit=140
+  InitPlan 3
+    ->  Aggregate  (cost=10.90..10.91 rows=1 width=8) (actual time=1.121..1.123 rows=1 loops=1)
+          Buffers: shared hit=13
+          ->  Limit  (cost=0.28..8.44 rows=197 width=4) (actual time=0.091..0.865 rows=2000 loops=1)
+                Buffers: shared hit=13
+                ->  Index Only Scan using ix_follow_up_work_items_lease on follow_up_work_items items_2  (cost=0.28..81.80 rows=1968 width=4) (actual time=0.088..0.546 rows=2000 loops=1)
+                      Heap Fetches: 0
+                      Buffers: shared hit=13
+  InitPlan 4
+    ->  Aggregate  (cost=67.06..67.07 rows=1 width=8) (actual time=0.376..0.378 rows=1 loops=1)
+          Buffers: shared hit=13
+          ->  Limit  (cost=0.28..67.05 rows=1 width=4) (actual time=0.058..0.314 rows=500 loops=1)
+                Buffers: shared hit=13
+                ->  Index Only Scan using ix_follow_up_work_items_lease on follow_up_work_items items_3  (cost=0.28..67.05 rows=1 width=4) (actual time=0.056..0.233 rows=500 loops=1)
+                      Index Cond: (lease_expires_at < statement_timestamp())
+                      Heap Fetches: 0
+                      Buffers: shared hit=13
+  InitPlan 5
+    ->  Aggregate  (cost=16.45..16.46 rows=1 width=8) (actual time=2.271..2.273 rows=1 loops=1)
+          Buffers: shared hit=8
+          ->  Limit  (cost=0.29..10.55 rows=472 width=4) (actual time=0.052..1.664 rows=5000 loops=1)
+                Buffers: shared hit=8
+                ->  Index Only Scan using ix_follow_up_work_items_open_state on follow_up_work_items items_4  (cost=0.29..102.80 rows=4715 width=4) (actual time=0.050..0.860 rows=5000 loops=1)
+                      Index Cond: (state = 'RETRY_DUE'::text)
+                      Heap Fetches: 0
+                      Buffers: shared hit=8
+  InitPlan 6
+    ->  Aggregate  (cost=17.27..17.28 rows=1 width=8) (actual time=1.620..1.622 rows=1 loops=1)
+          Buffers: shared hit=21
+          ->  Limit  (cost=0.28..13.37 rows=312 width=4) (actual time=0.065..1.248 rows=3000 loops=1)
+                Buffers: shared hit=21
+                ->  Index Only Scan using ix_follow_up_work_items_recoverable on follow_up_work_items items_5  (cost=0.28..131.02 rows=3116 width=4) (actual time=0.064..0.767 rows=3000 loops=1)
+                      Heap Fetches: 0
+                      Buffers: shared hit=21
+  InitPlan 7
+    ->  Aggregate  (cost=5735.25..5735.27 rows=1 width=8) (actual time=22.003..22.005 rows=1 loops=1)
+          Buffers: shared hit=10060
+          ->  Nested Loop  (cost=0.29..5722.75 rows=5000 width=8) (actual time=0.072..21.196 rows=4887 loops=1)
+                Buffers: shared hit=10060
+                ->  Seq Scan on tenants  (cost=0.00..122.75 rows=5000 width=16) (actual time=0.023..1.812 rows=5000 loops=1)
+                      Filter: ((status)::text = 'ACTIVE'::text)
+                      Rows Removed by Filter: 100
+                      Buffers: shared hit=59
+                ->  Limit  (cost=0.29..1.11 rows=1 width=8) (actual time=0.003..0.003 rows=1 loops=5000)
+                      Buffers: shared hit=10001
+                      ->  Index Only Scan using ix_follow_up_work_items_available on follow_up_work_items items_6  (cost=0.29..4.39 rows=5 width=8) (actual time=0.003..0.003 rows=1 loops=5000)
+                            Index Cond: ((tenant_id = tenants.id) AND (available_at <= statement_timestamp()))
+                            Heap Fetches: 0
+                            Buffers: shared hit=10001

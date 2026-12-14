@@ -7,6 +7,9 @@ import java.util.Optional;
 
 public interface FollowUpPlatformBacklogReader {
 
+    /** The ceiling V54's function applies on its own: a higher cap would be cut without the caller knowing. */
+    int MAX_COUNT = 100_000;
+
     /**
      * Totals measured against the database clock of the one statement that read them, with the same meanings as
      * {@link FollowUpBacklogReader.FollowUpBacklog}. Each total stops at the cap the read was given.
@@ -20,7 +23,7 @@ public interface FollowUpPlatformBacklogReader {
     /**
      * Reads the totals in one statement, joining the caller's transaction. It needs no tenant context.
      *
-     * @param maxCount the ceiling of each total, at least 1
+     * @param maxCount the ceiling of each total, from 1 to {@link #MAX_COUNT}
      * @throws RuntimeException when the totals could not be read; an unreadable backlog is never reported as zero
      */
     PlatformBacklog read(int maxCount);
