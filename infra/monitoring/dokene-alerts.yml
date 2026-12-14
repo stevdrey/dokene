@@ -1,0 +1,84 @@
+# ABOUTME: Prometheus alert rules for the operations meters (issue 547, ADR 0044). Age limits are read from the
+# ABOUTME: backend's own dokene.operations settings through dokene_operations_alert_threshold_seconds, not repeated here.
+#
+# Load with `rule_files` and name the scrape job `dokene`. Scrape setup: docs/runbooks/README.md, "Meters and alerts".
+# A gauge that could not be read is NaN. Every comparison with NaN is false, so "unknown" has rules of its own.
+groups:
+  - name: dokene-operations
+    rules:
+      - alert: DokeneMetricsMissing
+        expr: absent(up{job="dokene"}) or up{job="dokene"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The Dokene meters cannot be scraped, so no other Dokene alert can fire.
+          runbook: docs/runbooks/README.md
+
+      # dokene.operations.last-run-stale-after. Silent where no instance runs the scheduler, which is the default.
+      - alert: DokeneSchedulerStale
+        expr: >-
+          max by (job) (dokene_followup_scheduler_last_ran_age_seconds)
+          > on (job) max by (job) (dokene_operations_alert_threshold_seconds{signal="LAST_RAN_AGE"})
+          and on (job) max by (job) (dokene_followup_scheduler_active) == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: The follow-up scheduler is on but has not run for longer than last-run-stale-after.
+          runbook: docs/runbooks/backlog-growth.md
+
+      - alert: DokeneSchedulerRunUnknown
+        expr: >-
+          max by (job) (dokene_followup_scheduler_active) == 1
+          unless on (job) max by (job) (dokene_followup_scheduler_last_ran_age_seconds) >= 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The follow-up scheduler is on but has never recorded a run, or its run record cannot be read.
+          runbook: docs/runbooks/backlog-growth.md
+
+      # dokene.operations.metrics.oldest-due-age-limit. Silent where processing is off: nothing drains there.
+      - alert: DokeneOldestDueWorkTooOld
+        expr: >-
+          max by (job) (dokene_followup_backlog_oldest_due_age_seconds)
+          > on (job) max by (job) (dokene_operations_alert_threshold_seconds{signal="OLDEST_DUE_AGE"})
+          and on (job) max by (job) (dokene_followup_scheduler_active{stage="PROCESSING"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Follow-up work has been due for longer than oldest-due-age-limit.
+          runbook: docs/runbooks/backlog-growth.md
+
+      # One hour holds at least three reads at the longest dokene.operations.metrics.refresh (10m).
+      - alert: DokeneMetricsReadFailing
+        expr: sum by (job, instance, source) (increase(dokene_operations_metrics_read_failures_total[1h])) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: An instance repeatedly failed to read {{ $labels.source }}; its gauges are unknown, not zero.
+          runbook: docs/runbooks/backlog-growth.md
+
+      - alert: DokeneProviderUnhealthy
+        expr: max by (job, provider, state) (dokene_messaging_provider_health_state{state=~"DEGRADED|UNAVAILABLE"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Provider {{ $labels.provider }} is {{ $labels.state }}.
+          runbook: docs/runbooks/provider-outage.md
+
+      # UNKNOWN is also what a provider reads as while nobody sends, so this informs and does not page.
+      - alert: DokeneProviderHealthUnknown
+        expr: >-
+          max by (job, provider) (dokene_messaging_provider_health_state{state="UNKNOWN"}) == 1
+          or max by (job, provider) (dokene_messaging_provider_health_state{state="UNKNOWN"})
+          != max by (job, provider) (dokene_messaging_provider_health_state{state="UNKNOWN"})
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: The health of provider {{ $labels.provider }} is unknown or cannot be read.
+          runbook: docs/runbooks/provider-outage.md

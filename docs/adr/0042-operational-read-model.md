@@ -62,11 +62,11 @@ Added with the platform meters (issue [#503](https://github.com/stevdrey/dokene/
 - The coordinator has one more collaborator. Its ten argument constructor stays, for callers that observe nothing.
 - V53 is additive. Rolling back to a release without the module leaves the row unused.
 - V54 is additive too. It is one more `SECURITY DEFINER` function to keep reviewed, with a task id of its own. V55 adds one small partial index, which each change into or between the two open states has to maintain. Building it blocks every write to the ledger, not only the scheduler's. V55 waits at most 5 seconds for its lock and then fails cleanly, but the build itself has no bound, so it needs a window with all writers stopped ([rollout](../verification/issue-546-platform-backlog-query-plans.md#rollout-of-v55)).
-- The platform meters are only useful once a scrape or push path exists, which this decision does not build. Until then nothing reads the registry, so the platform count never runs.
+- The platform meters are only useful once a scrape or push path exists, which this decision does not build. [ADR 0044](0044-operations-metrics-export.md) adds a scrape, off by default. While it is off nothing reads the registry, so the platform count never runs.
 - The platform count runs at most once per refresh per instance. The totals are capped scans and the age is one index probe per active tenant, so its cost grows with the number of tenants and, for counts below the cap, with open work.
 
 ## Out of scope
 
-- A metrics export path (a scrape endpoint or a push), which is its own security decision ([#547](https://github.com/stevdrey/dokene/issues/547)). It has to carry forward that one scrape is not one snapshot (decision 8 of the platform section, with its test in `OperationsPlatformGaugesTest`), and decide whether its consumers need an atomic one.
+- A metrics export path (a scrape endpoint or a push), which is its own security decision, taken in [ADR 0044](0044-operations-metrics-export.md) ([#547](https://github.com/stevdrey/dokene/issues/547)). It has to carry forward that one scrape is not one snapshot (decision 8 of the platform section, with its test in `OperationsPlatformGaugesTest`), and decide whether its consumers need an atomic one.
 - A platform identity or a platform diagnostics route.
 - The tenant send pause and the admission decisions counter of [ADR 0041](0041-shared-admission-budget.md). Neither is in the HTTP read model; the counter stays a meter.

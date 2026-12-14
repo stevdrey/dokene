@@ -18,7 +18,7 @@ The one rule of this runbook: **a stale claim is never freed by hand.** Both kin
 - Operations summary, section `backlog`, field `expiredClaims`: claimed work whose lease already ran out. The "Operación" tab says "…quedaron con una reserva vencida; el sistema puede volver a tomarlos". A count above zero that returns to zero within a few scheduler ticks is normal recovery. A count that stays means nothing is claiming, see [backlog growth](backlog-growth.md).
 - Field `claimed` that never falls while `lastRun.state` is `STALE`: the holder is probably gone and the leases have not run out yet, or the scheduler is not running to take them over.
 - Log: `Follow-up scheduler tick still running at shutdown; leaving its claims to lease expiry` when an instance was stopped mid tick. `Stale follow-up work claim rejected; … action=…` when a holder that lost its claim came back and tried to finish: the fence worked, nothing to do.
-- Meter, for alerts once an export path exists: `dokene.followup.backlog.items{state=EXPIRED_CLAIM}`.
+- Meter, exported where the [scrape is on](README.md#meters-and-alerts), with no alert of its own: `dokene.followup.backlog.items{state=EXPIRED_CLAIM}`.
 
 **Dispatch claims**
 

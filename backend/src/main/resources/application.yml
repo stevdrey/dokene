@@ -196,6 +196,19 @@ dokene:
       refresh: ${DOKENE_OPERATIONS_METRICS_REFRESH:60s}
       # Ceiling of each platform backlog total (1 to 100000); a total that reaches it sets its capped gauge to 1.
       count-cap: ${DOKENE_OPERATIONS_METRICS_COUNT_CAP:100000}
+      # Alert limit for the age of the oldest due work item (1m to 7d). Published as a gauge the alert rules compare
+      # with (infra/monitoring/dokene-alerts.yml); it changes nothing in the application.
+      oldest-due-age-limit: ${DOKENE_OPERATIONS_METRICS_OLDEST_DUE_AGE_LIMIT:1h}
+      export:
+        # Prometheus scrape of the operations meters (ADR 0044): GET /actuator/prometheus on a port of its own, with a
+        # bearer token. Off by default. When on it sets every management.* setting it needs, above any override, and
+        # startup fails without a token of at least 32 characters or on the application's own port.
+        enabled: ${DOKENE_OPERATIONS_METRICS_EXPORT_ENABLED:false}
+        port: ${DOKENE_OPERATIONS_METRICS_EXPORT_PORT:9464}
+        # Loopback unless set. The listener speaks plain HTTP, so any other address must be on a private network.
+        address: ${DOKENE_OPERATIONS_METRICS_EXPORT_ADDRESS:127.0.0.1}
+        # A secret: mount it as a file under /run/secrets/dokene rather than setting an environment variable.
+        token: ${DOKENE_OPERATIONS_METRICS_EXPORT_TOKEN:}
   follow-up:
     scheduler:
       # Recurring candidate generation and work processing (issue 463, ADR 0040). Off by default; read once at startup,
@@ -301,12 +314,17 @@ server:
 
 management:
   endpoints:
-    # No actuator endpoint is accessible or exposed; Actuator is on the classpath only to provide Micrometer.
+    # No actuator endpoint is accessible or exposed. The one exception is the Prometheus scrape, which
+    # dokene.operations.metrics.export.enabled turns on for a port of its own (ADR 0044).
     access:
       default: none
     web:
       exposure:
         include: ""
+  prometheus:
+    metrics:
+      export:
+        enabled: false
 
 logging:
   pattern:
