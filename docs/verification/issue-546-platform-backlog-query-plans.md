@@ -70,9 +70,20 @@ Turning the scheduler off is not enough, because an operator's requeue or resolv
 
 5. Start the new backend. It validates the migration history before it serves.
 
-**Abort and retry.** If step 3 fails with `55P03`, find the session that holds the ledger with the query of step 2, without the `usename` condition. Let it finish or end it, then run step 3 again. To give up, start the previous backend: the schema is still the one it knows.
+**Abort and retry.** If step 3 fails with `55P03`, find the session that holds the ledger with the query of step 2, without the `usename` condition. Let it finish or end it, then run step 3 again.
 
-`OpenFollowUpWorkIndexMigrationIntegrationTest` proves the failure, what it leaves behind and the retry. The whole window was not rehearsed, and the build was not measured with other writers present.
+**Giving up.** V54 is the schema the previous release knows, so go back to that release, not forward. Do not use `docker compose up` or `run` for this: after step 3 the local image tag names the new release, so they would run the migration again, and the new backend refuses to start against V54.
+
+1. Check that the schema is still at V54. This has to return `54`:
+
+   ```sql
+   SELECT version FROM dokene.flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1;
+   ```
+
+2. Start the container stopped in step 1 of the window as it is, without creating it again: `docker start "$(docker compose ps --all --quiet backend)"`. If it is gone, check out the previous release and build it before starting anything.
+3. Wait until `docker compose ps backend` reports it healthy, and only then resume service.
+
+`OpenFollowUpWorkIndexMigrationIntegrationTest` proves the failure, what it leaves behind and the retry. That is evidence for the migration's guard, not a deployment rehearsal: the whole window was not rehearsed, and the build was not measured with other writers present. Before a rollout against real data, rehearse stopping, migrating, checking, restarting and giving up on a disposable environment of similar size, and record the lock wait and the build time separately.
 
 ## Evidence and reproduction
 
@@ -94,4 +105,4 @@ Full output: [`below_cap-v54`](issue-546-evidence/below_cap-v54.txt), [`below_ca
 ./docs/verification/issue-546-evidence/capture.sh /path/to/output
 ```
 
-It needs Docker, takes several minutes and removes its container. It refuses to write a file without one full answer, eleven timings and both executed plans (`check-capture.sh`, tested offline by `scripts/tests/query-plan-capture-test.sh`). It loads [`dataset.sql`](issue-546-evidence/dataset.sql), captures at V54, applies V55 and captures the same rows again.
+It needs Docker, takes several minutes and removes its container. It refuses to write a file without one full answer, eleven timings and both executed plans, whole and with numeric statistics (`check-capture.sh`, which knows only the kinds of node these plans can have, tested offline by `scripts/tests/query-plan-capture-test.sh`). It loads [`dataset.sql`](issue-546-evidence/dataset.sql), captures at V54, applies V55 and captures the same rows again.

@@ -67,6 +67,6 @@ Added with the platform meters (issue [#503](https://github.com/stevdrey/dokene/
 
 ## Out of scope
 
-- A metrics export path (a scrape endpoint or a push), which is its own security decision.
+- A metrics export path (a scrape endpoint or a push), which is its own security decision ([#547](https://github.com/stevdrey/dokene/issues/547)). It has to carry forward that one scrape is not one snapshot (decision 8 of the platform section, with its test in `OperationsPlatformGaugesTest`), and decide whether its consumers need an atomic one.
 - A platform identity or a platform diagnostics route.
 - The tenant send pause and the admission decisions counter of [ADR 0041](0041-shared-admission-budget.md). Neither is in the HTTP read model; the counter stays a meter.
