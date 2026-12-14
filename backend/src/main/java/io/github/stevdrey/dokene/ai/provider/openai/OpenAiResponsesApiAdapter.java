@@ -250,7 +250,7 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
             Duration latency = calculateLatency(startNanos);
             throw new AiProviderException(AiFailureCategory.THROTTLED,
                     failureMetadata(modelId, null, latency, null, AiFailureCategory.THROTTLED),
-                    retryAfter(e.headers()));
+                    retryAfter(e.headers().orElse(null)));
         } catch (BadRequestException | UnauthorizedException | PermissionDeniedException
                  | NotFoundException | UnprocessableEntityException e) {
             Duration latency = calculateLatency(startNanos);
@@ -286,7 +286,7 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
                     : AiFailureCategory.REJECTED_REQUEST;
             throw new AiProviderException(category,
                     failureMetadata(modelId, null, latency, null, category),
-                    category == AiFailureCategory.THROTTLED ? retryAfter(e.headers()) : null);
+                    category == AiFailureCategory.THROTTLED ? retryAfter(e.headers().orElse(null)) : null);
         } catch (OpenAIException e) {
             Duration latency = calculateLatency(startNanos);
             AiFailureCategory category = isTimeout(e) ? AiFailureCategory.TIMEOUT : AiFailureCategory.UNAVAILABLE;
@@ -449,7 +449,7 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
             Duration latency = calculateLatency(startNanos);
             throw new AiProviderException(AiFailureCategory.THROTTLED,
                     failureMetadata(modelId, null, latency, null, AiFailureCategory.THROTTLED),
-                    retryAfter(e.headers()));
+                    retryAfter(e.headers().orElse(null)));
         } catch (BadRequestException | UnauthorizedException | PermissionDeniedException
                  | NotFoundException | UnprocessableEntityException e) {
             Duration latency = calculateLatency(startNanos);
@@ -485,7 +485,7 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
                     : AiFailureCategory.REJECTED_REQUEST;
             throw new AiProviderException(category,
                     failureMetadata(modelId, null, latency, null, category),
-                    category == AiFailureCategory.THROTTLED ? retryAfter(e.headers()) : null);
+                    category == AiFailureCategory.THROTTLED ? retryAfter(e.headers().orElse(null)) : null);
         } catch (OpenAIException e) {
             Duration latency = calculateLatency(startNanos);
             AiFailureCategory category = isTimeout(e) ? AiFailureCategory.TIMEOUT : AiFailureCategory.UNAVAILABLE;
@@ -714,24 +714,24 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
 
     /** True when the model returned a refusal content part. The refusal text itself is never read or retained. */
     private boolean hasRefusal(Response response) {
-        if (response == null || response.output() == null) {
+        if (response == null) {
             return false;
         }
-        return response.output().stream()
+        return response.outputOrThrow().stream()
                 .flatMap(item -> item.message().stream())
-                .flatMap(msg -> msg.content().stream())
+                .flatMap(msg -> msg.contentOrThrow().stream())
                 .anyMatch(content -> content.refusal().isPresent());
     }
 
     private String extractOutputText(Response response) {
-        if (response == null || response.output() == null) {
+        if (response == null) {
             return "";
         }
-        return response.output().stream()
+        return response.outputOrThrow().stream()
                 .flatMap(item -> item.message().stream())
-                .flatMap(msg -> msg.content().stream())
+                .flatMap(msg -> msg.contentOrThrow().stream())
                 .flatMap(content -> content.outputText().stream())
-                .map(outputTextObj -> outputTextObj.text())
+                .map(outputTextObj -> outputTextObj.textOrThrow())
                 .collect(Collectors.joining());
     }
 
@@ -766,22 +766,24 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
     }
 
     private AiTokenUsage toSafeUsage(ResponseUsage usage) {
-        if (usage == null || usage.inputTokens() < 0 || usage.outputTokens() < 0) {
+        Long inputTokens = usage.inputTokens().orElse(null);
+        Long outputTokens = usage.outputTokens().orElse(null);
+        if (inputTokens == null || outputTokens == null || inputTokens < 0 || outputTokens < 0) {
             return null;
         }
         try {
-            return new AiTokenUsage(usage.inputTokens(), usage.outputTokens());
+            return new AiTokenUsage(inputTokens, outputTokens);
         } catch (IllegalArgumentException e) {
             return null;
         }
     }
 
     private String resolveModelId(Response response, String fallback) {
-        if (response != null && response.model() != null) {
-            var model = response.model();
-            String raw = model.string()
-                    .or(() -> model.chat().map(ChatModel::asString))
-                    .or(() -> model.only().map(Object::toString))
+        if (response != null) {
+            String raw = response.model()
+                    .flatMap(model -> model.string()
+                            .or(() -> model.chat().map(ChatModel::asString))
+                            .or(() -> model.only().map(Object::toString)))
                     .orElse(null);
             if (raw != null && SAFE_ID.matcher(raw).matches()) {
                 return raw;
@@ -794,10 +796,10 @@ public final class OpenAiResponsesApiAdapter implements AiProvider {
     }
 
     private String resolveRequestId(Response response) {
-        if (response != null && response.id() != null && SAFE_ID.matcher(response.id()).matches()) {
-            return response.id();
+        if (response == null) {
+            return null;
         }
-        return null;
+        return response.id().filter(id -> SAFE_ID.matcher(id).matches()).orElse(null);
     }
 
     private void requireCompleted(Response response, String modelId, Duration latency) {
