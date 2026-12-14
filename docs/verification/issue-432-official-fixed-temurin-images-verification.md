@@ -2,6 +2,8 @@
 
 Status: single PR, part of epic [#305](https://github.com/stevdrey/dokene/issues/305), closing [#432](https://github.com/stevdrey/dokene/issues/432), the follow-up of [#429](https://github.com/stevdrey/dokene/issues/429). Assessment: [java4shell-cve-2026-114938.md](../security/java4shell-cve-2026-114938.md). Decision: [ADR 0034](../adr/0034-java-27-runtime-baseline-and-java4shell-response.md), amendment for issue 432. Rule: [security invariant 42](../security/security-invariants.md). Earlier evidence: [issue 429 verification record](issue-429-java4shell-verification.md).
 
+**Update (2026-12-14):** the linux/arm64 gap described below is closed. The backend image was built on a native arm64 runner and passed both guards and `--require-patched` inside it: [issue 544 verification record](issue-544-arm64-backend-image-verification.md). The text below is left as recorded on 2026-12-09.
+
 This record is sanitized. It holds no exploit input, no credential and no host detail beyond the presence or absence of one CPU flag.
 
 ## Environment
