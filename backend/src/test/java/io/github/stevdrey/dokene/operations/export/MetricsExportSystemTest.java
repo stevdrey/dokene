@@ -145,7 +145,12 @@ class MetricsExportSystemTest {
     @ParameterizedTest
     @ValueSource(strings = {"POST", "PUT", "DELETE", "HEAD", "OPTIONS"})
     void onlyGetIsServed(String method) throws Exception {
-        assertThat(send(exportPort, "/actuator/prometheus", method, "Bearer " + TOKEN).statusCode()).isEqualTo(403);
+        for (String authorization : new String[] {"", "Bearer " + TOKEN}) {
+            HttpResponse<String> response = send(exportPort, "/actuator/prometheus", method, authorization);
+            assertThat(response.statusCode()).isIn(401, 403);
+            assertThat(response.body()).isEmpty();
+            assertThat(response.headers().firstValue("Set-Cookie")).isEmpty();
+        }
     }
 
     @Test

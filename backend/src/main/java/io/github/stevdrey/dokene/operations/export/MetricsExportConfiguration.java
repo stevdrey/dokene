@@ -3,6 +3,9 @@
 package io.github.stevdrey.dokene.operations.export;
 
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -20,6 +23,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.csrf.DefaultCsrfToken;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.context.support.WebApplicationContextUtils;
@@ -84,8 +90,9 @@ class MetricsExportConfiguration {
                 .addFilterBefore(new MetricsScrapeAuthenticationFilter(token), AnonymousAuthenticationFilter.class)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(context -> context.disable())
-                // No cookie or session is read here and only GET is served, so there is nothing to forge.
-                .csrf(csrf -> csrf.disable())
+                // Stays on, like the webhook chain: no other method is served, so none ever needs a valid token. The
+                // default repository would answer a refused POST with a new session.
+                .csrf(csrf -> csrf.csrfTokenRepository(new SessionFreeCsrfTokenRepository()))
                 .cors(cors -> cors.disable())
                 .requestCache(cache -> cache.disable())
                 .httpBasic(basic -> basic.disable())
@@ -99,5 +106,22 @@ class MetricsExportConfiguration {
                         .accessDeniedHandler((request, response, denied) ->
                                 response.setStatus(HttpStatus.FORBIDDEN.value())));
         return http.build();
+    }
+
+    /** Issues a throwaway token and stores none, so no request can ever present a matching one. */
+    private static final class SessionFreeCsrfTokenRepository implements CsrfTokenRepository {
+        @Override
+        public CsrfToken generateToken(HttpServletRequest request) {
+            return new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", UUID.randomUUID().toString());
+        }
+
+        @Override
+        public void saveToken(CsrfToken token, HttpServletRequest request, HttpServletResponse response) {
+        }
+
+        @Override
+        public CsrfToken loadToken(HttpServletRequest request) {
+            return null;
+        }
     }
 }
