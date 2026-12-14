@@ -2,9 +2,11 @@
 
 Record of the tabletop run of the incident runbooks under [`docs/runbooks/`](../runbooks/README.md), built in [#468](https://github.com/stevdrey/dokene/issues/468). Seven synthetic incidents, one for each runbook, were walked step by step.
 
-**Tested text and code:** the runbooks on branch `feature/468-incident-response-runbooks`, against the backend, migrations and scripts of `main` @ `57cd66e`. That commit holds lane A (A1 to A5) and B1 to B5, so it is the integrated SHA the issue asks for: B3 (the operations read model), B4 (the dashboard) and B5 (backup and restore) are all on it.
+**Tested text and code:** the runbooks on branch `feature/468-incident-response-runbooks`, against the backend, migrations and scripts of `main` @ `57cd66e`. That commit held lane A (A1 to A5) and B1 to B5, so it was the integrated commit at the time of the run, before the runbooks themselves were merged: B3 (the operations read model), B4 (the dashboard) and B5 (backup and restore) are all on it.
 
-**Checked again on the integrated commit:** 2026-12-10, against `main` @ `245fa9d`, which holds the runbooks themselves (B6) on top of lane A and B1 to B5. See [the check against the integrated commit](#check-against-the-integrated-commit). The rest of this record describes the run at `57cd66e` and still stands.
+**Checked again on the integrated commit:** 2026-12-10, against `main` @ `245fa9d`, which holds the runbooks themselves (B6) on top of lane A and B1 to B5. See [the check against the integrated commit](#check-against-the-integrated-commit). The runbooks changed again after that, so the changed steps were walked on 2026-12-13 against `main` @ `9a9498a`. See [the check of the later changes](#check-of-the-later-changes).
+
+The rest of this record describes the run at `57cd66e` and still stands, with three exceptions that describe later work: the walk rows marked with a later commit, the G10 row of the gaps table, and the follow ups.
 
 **Run:** 2026-12-08, on a developer workstation. Everything was offline and synthetic: no production data, no provider credentials, no live send.
 
@@ -34,6 +36,8 @@ Record of the tabletop run of the incident runbooks under [`docs/runbooks/`](../
 | [Restore incident](../runbooks/restore-incident.md) | T7 | **PASS**, 1 gap | PASS, in CI on `57cd66e` |
 
 A walk passes when every step can be carried out with what exists at `57cd66e` and its result can be confirmed. A gap is something the walk found missing or awkward that the runbook works around and names. No gap blocks a runbook. The gaps are listed once, after the incidents.
+
+The gap counts in the table are those of the walk at `57cd66e`. They leave out the two gaps that the review of PR #542 added afterwards: G9, which applies to every runbook that cites an audit row, and G10, which was open for uncertain sends until `b09bee5`. For the residual risks of issue #466, count from [the gaps table](#gaps-found), not from this one.
 
 ## Staged proof: the tests that ran
 
@@ -65,8 +69,8 @@ The issue asks that the runbooks be final against the integrated SHA. The first 
 
 | Change | Does a runbook step depend on it |
 | --- | --- |
-| Embedded Tomcat 11.0.25 to 11.0.29 (PR #528) | No. No endpoint, status code or header a runbook names changed, and the staged tests below ran on it |
-| Backend image moved to the official fixed Temurin 27 images, a startup guard added, and the `-XX:-UseBASE64Intrinsics` flag removed from `compose.yaml` and the entrypoint (PR #543) | No. No runbook names the flag or the image. The settings the runbooks do name in `compose.yaml` are unchanged |
+| Embedded Tomcat 11.0.25 to 11.0.29 (PR #528) | No. No endpoint, status code or header a runbook names changed. Of the staged tests below, only `DenialAuditFloodSystemTest` (3 of the 151 cases) starts the embedded server. The other eleven classes use the mock web environment or none, so they do not run on Tomcat. The evidence for the rest is the full backend suite on `main` @ `71ba693`, [run 48487177220](https://github.com/stevdrey/dokene/actions/runs/48487177220), which passed with Tomcat 11.0.29 and includes the other classes that use a real port. `245fa9d` adds only files under `docs/` on top of `71ba693` |
+| Backend image moved to the official fixed Temurin 27 images, a build guard added (it runs when the image is built, not when the backend starts), and the `-XX:-UseBASE64Intrinsics` flag removed from `compose.yaml` and the entrypoint (PR #543) | No. No runbook names the flag or the image. The settings the runbooks do name in `compose.yaml` are unchanged |
 | One new architecture test, security records, the Gitleaks ignore list, a script test | No |
 
 No file under `backend/src/main` changed: no Java source, no migration, no application setting. So every endpoint, role, setting, default, state name, log line, audit type and meter that the source check confirmed at `57cd66e` is the same at `245fa9d`.
@@ -77,11 +81,41 @@ No file under `backend/src/main` changed: no Java source, no migration, no appli
 
 **Runbook text.** The text on `245fa9d` differs from the text first walked by the six corrections of the review of PR #542 (commits `90ffa3a` and `22f9730`). Each was checked against the source when it was made: the recovery send after an outage, the manual wait after an uncertain send, the acceptance step after a reactivation, the missing audit read path, the required `Idempotency-Key` on a resolution, and the restart with an extra compose file. For the last one, `docker compose config` confirmed that an override named in `COMPOSE_FILE` is applied; no restart through the script was run with it.
 
-**Result.** The verdict table above holds on `245fa9d`. No new gap was found.
+**Result.** The verdict table above holds on `245fa9d` for the steps that were walked at `57cd66e`. No new gap was found. The steps that the six corrections added were checked against the source but not walked in this check. The ones with a staged test are walked in [the check of the later changes](#check-of-the-later-changes).
 
 **Not done in this check.** The seven walks were not read through again step by step, since neither the source nor the steps changed apart from the corrections above. No incident was staged on a running stack. The joint rehearsal is still owed, and is now part of the Phase 4 certification.
 
-**After this check.** `main` moved to `b09bee5` on 2026-12-11 (PR #553, issue [#549](https://github.com/stevdrey/dokene/issues/549)). That commit changes the send gate and the [uncertain sends](../runbooks/uncertain-sends.md) runbook: the manual wait named above is replaced by a contact hold that the application enforces, and gap G10 is closed. The check in this section covers `245fa9d` only. It was not repeated on `b09bee5`.
+**After this check.** `main` moved to `b09bee5` on 2026-12-11 (PR #553, issue [#549](https://github.com/stevdrey/dokene/issues/549)). That commit changes the send gate and the [uncertain sends](../runbooks/uncertain-sends.md) runbook: the manual wait named above is replaced by a contact hold that the application enforces, and gap G10 is closed. The check in this section covers `245fa9d` only. The later changes are covered by the next section.
+
+## Check of the later changes
+
+Three pull requests were merged to `main` after `245fa9d`, and each one changed a runbook. On 2026-12-13 the changed steps were walked against `main` @ `9a9498a`, in the same three ways as the first run: source check, staged proof, walk. The steps that did not change were not walked again.
+
+**What changed on `main` between `245fa9d` and `9a9498a`.**
+
+| Change | Runbook text it changed | Walked in |
+| --- | --- | --- |
+| An uncertain send attempt starts a contact hold (PR #553, `b09bee5`, issue #549). `SendPolicyGate` also refuses while the customer has an attempt with an unknown outcome inside the interval | [Uncertain sends](../runbooks/uncertain-sends.md): the containment step and the two recovery steps on the wait, and one line of the evidence table | T6, four new rows |
+| Meta error code 131056, the pair rate limit, no longer pauses the tenant or degrades provider health (PR #554, `176b0d3`, issue #497) | [Abuse](../runbooks/abuse.md): the `TENANT_PAUSED` row. [Provider outage](../runbooks/provider-outage.md): the two rows on what counts as success and as throttled | T2 and T3, one new row each |
+| Operations module guards and scheduler shutdown (PR #548, `9a9498a`, issue #545). An unreadable provider health row is now logged once, by the health store | [Backlog growth](../runbooks/backlog-growth.md): the log line to look for when the `providerHealth` section is unavailable | T1, one new row |
+
+Twelve files under `backend/src/main` changed. Apart from the three behaviors above, the changes are the scheduler's shutdown handling and the level of one summary log line, and no runbook step names either. No migration and no application setting changed. Nothing outside `backend/` and `docs/` changed, so the backup and restore scripts are the ones checked at `245fa9d`.
+
+**Corrections of the review of PR #542.** The four step recovery in the [kill switch](../runbooks/kill-switch.md) runbook for when provider health reads `UNAVAILABLE` now has four rows in T4. The manual wait after an uncertain send no longer exists: the contact hold replaced it, and T6 walks the hold. The other four corrections still rest on the source check made when they were written, with no walk row, because none of the staged classes covers them: the acceptance step after a reactivation, the missing audit read path (gap G9), the required `Idempotency-Key` on a resolution, and the restart with an extra compose file.
+
+**Staged proof.** `./gradlew test` in `backend/`, limited to the twelve classes of the first run plus `UncertainSendContactHoldIntegrationTest`, on `9a9498a` plus this record (no other file differs from `9a9498a`): 161 test cases, 0 failures, 0 errors, 0 skipped.
+
+| Test class | Cases | Result |
+| --- | --- | --- |
+| The twelve classes of the first run | 152 | PASS |
+| `UncertainSendContactHoldIntegrationTest` | 9 | PASS |
+| **Total** | **161** | **PASS** |
+
+The twelve classes have one case more than at `245fa9d`: `ApprovedSendJourneyIntegrationTest` went from 26 to 27 with `aPairRateLimitFailsThatMessageButStartsNoPauseAndKeepsTheProviderHealthy`. The count of every other class is the same. As before, only the 3 cases of `DenialAuditFloodSystemTest` start the embedded server. The full backend suite passed on `main` @ `9a9498a` in [run 49042455258](https://github.com/stevdrey/dokene/actions/runs/49042455258).
+
+**Result.** T1, T2, T3, T4 and T6 pass with the new rows. G10 is closed, and the T6 walk confirms it. No new gap was found.
+
+**Not done in this check.** T5 and T7 were not walked again: no step of the stale claims or restore incident runbook changed, and the `backup-restore-rehearsal` job did not run on the push of `9a9498a`, which changed none of the paths that trigger it. The job runs on the pull request that adds this section. No incident was staged on a running stack. The joint rehearsal is still owed. This check covers `9a9498a` only: a later change to a runbook needs its own walk of the changed steps.
 
 ## The synthetic incidents
 
@@ -97,6 +131,7 @@ No file under `backend/src/main` changed: no Java source, no migration, no appli
 | Cause table: work fails, backs off, exhausts | PASS | `transientFailuresAcrossInstancesBackOffAndExhaustAtTheAttemptLimit` |
 | Recover exhausted work one by one, with `If-Match`, and read each `409` | PASS | `recoveryIsIdempotentVersionCheckedAndBounded`, `transientFailuresBackOffThenExhaustAndARequeueGivesAFreshBudget`, `aRequeueIsRefusedWhileTheCustomerHasNewerOpenWork` |
 | Do not turn the scheduler on to clear a backlog | PASS as text: ADR 0040 keeps it off until certification | none needed |
+| At `9a9498a`: an unreadable `providerHealth` section is found by the log line `Provider health not readable; provider=…, errorType=…` | PASS | `aSectionThatCannotBeReadInTimeIsUnavailableAndTheOthersAnswer`, the `providerHealth` case |
 
 **Found in the walk.** The scenario has two causes at once (stopped ticks and a provider that never left `UNKNOWN`). The cause table handles that only if the reader goes through every row, which is why the runbook says to work through the rows in order and not stop at the first match. Gap G1: with no readable meter, the only trigger is a member's report or someone opening the tab.
 
@@ -111,6 +146,7 @@ No file under `backend/src/main` changed: no Java source, no migration, no appli
 | A failed probe starts a longer cool down | PASS | `aFailedProbeRefusesWithoutSendingAndStartsALongerCoolDown` |
 | One send carries the probe and reopens the gate | PASS | `anOutageRefusesTheNextSendCleanlyAndOneProbeRecoversIt`, `aProbeAnsweredWithAClientErrorPassesAndTheSameRequestSends` |
 | Throttling only degrades, and pauses that tenant only | PASS | `repeatedThrottlingOnlyDegradesAndAnotherTenantStillSends`, `aThrottledSendPausesThatTenantOnlyUntilThePauseEnds` |
+| At `9a9498a`: Meta error code 131056, the pair rate limit, counts as success for provider health, also in a `429` | PASS | `aPairRateLimitFailsThatMessageButStartsNoPauseAndKeepsTheProviderHealthy` |
 | A health row that cannot be read refuses the send | PASS | `anUnreadableHealthRowRefusesTheSendWithoutReachingMeta` |
 | `observe`: never refuses, never probes, counts what `enforce` would decide | PASS | the three cases of `WhenProviderHealthIsOnlyObserved` |
 
@@ -125,6 +161,7 @@ No file under `backend/src/main` changed: no Java source, no migration, no appli
 | A thousand refusals leave ten audit rows and one summary row | PASS | `oneThousandDeniedRequestsLeaveTenRowsAndOneSummaryOf990` |
 | Sends stop at the tenant's minute and day limit, and at the global limit, across instances | PASS | the four cases of `AdmissionBudgetContentionIntegrationTest` |
 | Budget state that cannot be read answers no | PASS | `unreadableBudgetStateRefusesTheSendAsRateLimitedWithoutCallingMeta` |
+| At `9a9498a`: code 131056 fails that one message as rate limited and starts no `TENANT_PAUSED` pause, and the tenant's next send goes out | PASS | `aPairRateLimitFailsThatMessageButStartsNoPauseAndKeepsTheProviderHealthy` |
 | The owner removes the member, and no send can follow | PASS | `aMembershipRevokedOrDemotedAfterTheRequestStartedCannotClaimTheSend`, `aRevocationDuringAnInFlightCallCannotRetractItButBlocksTheNextSend` |
 | Tell abuse from a limit that is too small, using the reason in the log | PASS as text | none: the reason is a log field |
 
@@ -141,6 +178,10 @@ No file under `backend/src/main` changed: no Java source, no migration, no appli
 | The send in flight is not recalled, and is found in `SENDING` afterwards | PASS | `aRevocationDuringAnInFlightCallCannotRetractItButBlocksTheNextSend` |
 | Refused messages stay `APPROVED` and nothing is sent when the switch goes on | PASS | `refusalsAfterApprovalReachMetaZeroTimes`, `flippingOffStopsTheNextSendAtOnceAndFlippingBackOnRunsTheWholePolicyAgain` |
 | Confirm each flip: `GET` and the new `ETag` for the tenant switch, startup log line for the global one (the audit row is written but cannot be read, gap G9) | PASS | source check of `WhatsAppOutboundSafetyControl` and the wiki text |
+| At `9a9498a`, recovery while provider health reads `UNAVAILABLE`: with a switch off the send is refused before the health gate, no probe runs and the state does not move | PASS | `aSendThatPolicyRefusesKeepsItsCodeRunsNoProbeAndTakesNoLease`, `refusesEveryTenantBeforeReadingAnythingElseEvenWithTheTenantSwitchOn` |
+| At `9a9498a`, same recovery: the cool down is 5 minutes at most | PASS | source check of `ProviderHealthProperties` and `application.yml` (`cool-down-max`, default `5m`) |
+| At `9a9498a`, same recovery: with sending on, one approved send carries the probe and the state leaves `UNAVAILABLE` | PASS | `anOutageRefusesTheNextSendCleanlyAndOneProbeRecoversIt` |
+| At `9a9498a`, same recovery: a failed probe answers `503` with `Retry-After`, sends nothing and leaves the state `UNAVAILABLE` | PASS | `aFailedProbeRefusesWithoutSendingAndStartsALongerCoolDown` |
 
 **Found in the walk.** With several instances, the global switch only holds once every instance has restarted, so the runbook says to flip the tenant switch first when seconds matter. Gap G3: the tenant switch has no toggle on the screen, and a maintainer without a role in tenant C cannot flip it at all, which leaves only the global switch. Gap G4 does not apply here: the global switch is the one setting `compose.yaml` passes.
 
@@ -172,6 +213,10 @@ No file under `backend/src/main` changed: no Java source, no migration, no appli
 | Operators and viewers cannot resolve | PASS | `operatorsAndViewersAreDeniedAndTheDenialIsAudited` |
 | A report that arrives between the `GET` and the resolution makes the `ETag` stale | PASS | `anETagMadeStaleByADeliveryReportIsRefused` |
 | A message with a known outcome cannot be resolved | PASS | `aMessageWhoseOutcomeIsKnownCannotBeResolvedAndIfMatchIsStrict` |
+| At `9a9498a`: after the second send is resolved as `FAILED`, a new message to that customer is refused with `409 CONTACT_FREQUENCY_EXCEEDED` for one contact interval | PASS | `aSendToACustomerWithAnUncertainAttemptResolvedAsFailedWaitsOutTheInterval` |
+| At `9a9498a`: a delivery report, failed or sent, does not shorten or move the hold | PASS | `aFailedDeliveryReportDoesNotLiftTheHold`, `aSentDeliveryReportDoesNotReplaceTheHoldWithItsOwnSentTime` |
+| At `9a9498a`: the hold ends at `startedAt` of the attempt with outcome `OUTCOME_UNKNOWN` plus the contact interval, and `startedAt` is read under `attempts` in `GET /api/messages/{messageId}` | PASS | `anUncertainAttemptHoldsFromExactlyTheStartOfTheIntervalOnwards`, source check of `AttemptSummary` and `JdbcOutboundMessageRepository.uncertainAttemptToCustomerSince` |
+| At `9a9498a`: the hold covers that customer of that tenant only, and only an unknown outcome starts one | PASS | `theHoldIsScopedToOneCustomerOfOneTenant`, `anAttemptWithAnyOtherOutcomeHoldsNothing` |
 
 **Found in the walk.** The member's question is the whole incident, which is why the runbook's first containment step is "leave the message alone", with the reason. The two sends also need different handling from the first minute: without a stored id no report can ever match, and waiting only delays the check. Gap G2: nobody is told when a send goes uncertain. Gap G3: the screen says an administrator must resolve it and offers no way to do so.
 
@@ -206,7 +251,7 @@ None of these blocks a runbook. Each runbook states the gap where it matters and
 | G7 | The health gate reopens only when a send is tried, so a quiet system reads `UNAVAILABLE` long after recovery | Provider outage | Watch Meta's status page, then let one due send carry the probe. With a kill switch off no send runs, so the state cannot change: the kill switch runbook turns sending on for one approved recovery send |
 | G8 | No on call rota and no pager | Every SEV1 outside working hours | Stated in the index as a known gap |
 | G9 | No way to read the audit trail: no audit route in the API and no screen (`AuditReader` is used in process only) | Every runbook that cites an audit row as proof | Name the row types for a later review, and take the response of the call, the resource read again and the log line as the proof |
-| G10 | **Closed on 2026-12-10 by issue [#549](https://github.com/stevdrey/dokene/issues/549).** The contact interval counted only messages with a sent time, so after an uncertain send was resolved as `FAILED` a new message could go to the same customer at once. The send gate now also refuses while the customer has an attempt with an unknown outcome inside the interval ([ADR 0028](../adr/0028-manual-dispatch-claim-and-last-moment-send-gate.md) §3) | Uncertain sends | Nothing by hand any more: the application enforces the wait, and the runbook says when it ends |
+| G10 | **Closed on 2026-12-11 by issue [#549](https://github.com/stevdrey/dokene/issues/549).** The contact interval counted only messages with a sent time, so after an uncertain send was resolved as `FAILED` a new message could go to the same customer at once. The send gate now also refuses while the customer has an attempt with an unknown outcome inside the interval ([ADR 0028](../adr/0028-manual-dispatch-claim-and-last-moment-send-gate.md) §3) | Uncertain sends | Nothing by hand any more: the application enforces the wait, and the runbook says when it ends |
 
 One drift between documents and code was seen and is not a runbook matter: spec 0023 still says the health table is migration V47 and that the probe passes on `200`, while the code and ADR 0038 say V49 and any 2xx.
 
