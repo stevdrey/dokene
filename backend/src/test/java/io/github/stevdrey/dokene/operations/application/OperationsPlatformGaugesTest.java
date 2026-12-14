@@ -76,6 +76,49 @@ class OperationsPlatformGaugesTest {
         assertThat(backlogReads).hasValue(1 + STATES.size());
     }
 
+    /** ADR 0042 accepts this: each gauge asks the memo on its own, so one scrape is not one snapshot. */
+    @Test
+    void aRefreshBetweenTwoGaugesCanPairATotalAtTheCapWithAFlagOfZero() {
+        backlog = () -> new PlatformBacklog(COUNT_CAP, 0, 0, 0, 0, 0, Optional.empty());
+        bind();
+        assertThat(capped().getFirst()).isEqualTo(1.0);
+        backlog = () -> new PlatformBacklog(40, 0, 0, 0, 0, 0, Optional.empty());
+
+        nanos.addAndGet(REFRESH.toNanos() - 1);
+        assertThat(items().getFirst()).isEqualTo(COUNT_CAP);
+        nanos.addAndGet(1);
+        assertThat(capped().getFirst()).isZero();
+
+        // The next scrape agrees again.
+        assertThat(items().getFirst()).isEqualTo(40.0);
+    }
+
+    @Test
+    void theCappedFlagOutlivesOneFailedReadThenHasNoValueUntilAReadWorks() {
+        backlog = () -> new PlatformBacklog(COUNT_CAP, 1, 0, 0, 0, 0, Optional.empty());
+        bind();
+        assertThat(capped()).containsExactly(1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        backlog = () -> {
+            throw new IllegalStateException("database unavailable");
+        };
+
+        nanos.addAndGet(REFRESH.toNanos());
+        assertThat(capped()).containsExactly(1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assertThat(failures("BACKLOG")).isEqualTo(1);
+
+        nanos.addAndGet(REFRESH.toNanos());
+        assertThat(capped()).allSatisfy(value -> assertThat(value).isNaN());
+        assertThat(failures("BACKLOG")).isEqualTo(2);
+
+        backlog = () -> new PlatformBacklog(1, COUNT_CAP, 0, 0, 0, 0, Optional.empty());
+        nanos.addAndGet(REFRESH.toNanos());
+        assertThat(capped()).containsExactly(0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+        // Six flags and six totals per period, one read.
+        items();
+        assertThat(backlogReads).hasValue(4);
+        assertThat(failures("BACKLOG")).isEqualTo(2);
+    }
+
     @Test
     void twoScrapesInOnePeriodRunOneQueryAndTheNextPeriodReadsAgain() {
         bind();
@@ -161,6 +204,8 @@ class OperationsPlatformGaugesTest {
         bind();
 
         assertThat(items()).allSatisfy(value -> assertThat(value).isNaN());
+        assertThat(capped()).allSatisfy(value -> assertThat(value).isNaN());
+        assertThat(backlogReads).hasValue(1);
         assertThat(failures("BACKLOG")).isEqualTo(1);
     }
 

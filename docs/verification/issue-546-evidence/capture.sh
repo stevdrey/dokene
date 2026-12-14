@@ -7,6 +7,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 out="${1:?Usage: capture.sh <output directory>}"
 mkdir -p "$out"
+work="$(mktemp -d)"
 image="$(sed -nE 's/^ *image: *(postgres:[^ ]+).*/\1/p' "$root/compose.yaml" | head -1)"
 name="dokene-issue-546-$$"
 count="SELECT * FROM dokene.count_follow_up_backlog(:'payload', :'signature', 100000);"
@@ -61,12 +62,12 @@ SQL
     | sed -n '/^Result/,$p'
 }
 
-# Applies the migrations whose version is between $2 and $3, as the migration role.
+# Applies the migrations whose version is between $2 and $3, as the migration role, each in a transaction as Flyway does.
 migrate() {
   { echo 'SET ROLE dokene_migration;'
     find "$root/backend/src/main/resources/db/migration" -name 'V*.sql' | sort -V | while read -r file; do
       version="$(basename "$file" | sed -E 's/^V([0-9]+)__.*/\1/')"
-      if ((version >= $2 && version <= $3)); then cat "$file"; echo; fi
+      if ((version >= $2 && version <= $3)); then echo 'BEGIN;'; cat "$file"; printf '\nCOMMIT;\n'; fi
     done; } | sql -d "$1" >/dev/null
 }
 
@@ -94,6 +95,7 @@ capture() {
   local db="$1"
   echo "Capturing $db at $2" >&2
   { echo "# Scenario $db, schema $2: $3"
+    echo "# Source $(git -C "$root" describe --always --dirty --abbrev=40 --exclude '*'), image $image, platform $platform"
     sql -d "$db" -c 'SHOW server_version' -c 'SHOW shared_buffers' \
       -c 'SELECT status, count(*) AS tenants FROM dokene.tenants GROUP BY status ORDER BY status' \
       -c 'SELECT state, count(*) AS items FROM dokene.follow_up_work_items GROUP BY state ORDER BY state' \
@@ -108,11 +110,15 @@ capture() {
     for mode in force_custom_plan force_generic_plan; do
       printf '\n## EXPLAIN (ANALYZE, BUFFERS) inside the function, %s\n' "$mode"
       plan "$db" "$mode"
-    done; } > "$out/$db-$2.txt"
+    done; } > "$work/$db-$2.txt"
+  # A filter that finds nothing exits 0, so only a complete file may replace one that is already there.
+  "$here/check-capture.sh" "$work/$db-$2.txt" "$db at $2"
+  mv "$work/$db-$2.txt" "$out/$db-$2.txt"
 }
 
 # fsync and max_wal_size only shorten the load: the measured call writes nothing. Planner settings are the defaults.
-trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm -fv "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
 POSTGRES_PASSWORD="$(password)" DOKENE_DB_MIGRATION_PASSWORD="$(password)" DOKENE_DB_RUNTIME_PASSWORD="$(password)" \
   docker run -d --name "$name" --network none --shm-size 256m -e POSTGRES_DB=postgres -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD -e DOKENE_DB_MIGRATION_PASSWORD -e DOKENE_DB_RUNTIME_PASSWORD "$image" \

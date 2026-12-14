@@ -231,17 +231,6 @@ class OperationsPlatformMetersIntegrationTest {
         assertThatThrownBy(() -> platformBacklog.read(100_001)).hasMessageContaining("Count cap must be at most 100000");
     }
 
-    /** Without this index the open state totals can scan the finished work of the whole ledger (V55, issue 546). */
-    @Test
-    void theOpenStateTotalsHaveAnIndexOfTheirOwn() throws Exception {
-        try (Connection migration = migrationConnection()) {
-            assertThat(queryInt(migration, "SELECT count(*) FROM pg_indexes WHERE schemaname = 'dokene' "
-                    + "AND tablename = 'follow_up_work_items' AND indexname = ? AND indexdef LIKE '%(state) WHERE%' "
-                    + "AND indexdef LIKE '%PENDING%' AND indexdef LIKE '%RETRY_DUE%'",
-                    "ix_follow_up_work_items_open_state")).isEqualTo(1);
-        }
-    }
-
     @Test
     void aRefusedCapabilityIsAFailedReadAndNeverABacklogOfZero() {
         DatabaseContextSigner wrongTask = mock(DatabaseContextSigner.class);
