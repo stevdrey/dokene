@@ -221,6 +221,46 @@ class OpenAiResponsesApiAdapterTest {
     }
 
     @Test
+    void missingResponseMetadataFallsBackWithoutDiscardingAValidOutcome() {
+        responseBody.set("""
+                {
+                  "object": "response",
+                  "status": "completed",
+                  "output": [{
+                    "type": "message", "role": "assistant",
+                    "content": [{
+                      "type": "output_text",
+                      "text": "{\\"recommendation\\":{\\"outcome\\":\\"NO_RECOMMENDATION\\",\\"reason\\":\\"INSUFFICIENT_HISTORY\\",\\"rationale\\":\\"Only one purchase observed.\\",\\"confidence\\":0.95}}"
+                    }]
+                  }],
+                  "usage": {"input_tokens": 80}
+                }
+                """);
+        responseStatusCode.set(200);
+
+        AiRecommendationResponse response = createAdapter("gpt-6-luna", Duration.ofSeconds(15)).recommend(sampleRequest);
+
+        assertThat(response.outcome()).isInstanceOf(NoRecommendation.class);
+        assertThat(response.metadata().modelId()).isEqualTo("gpt-6-luna");
+        assertThat(response.metadata().providerRequestId()).isNull();
+        assertThat(response.metadata().usage()).isNull();
+    }
+
+    @Test
+    void missingOutputFailsAsUnavailable() {
+        responseBody.set("""
+                {"id": "resp_no_output", "object": "response", "model": "gpt-6-luna", "status": "completed"}
+                """);
+        responseStatusCode.set(200);
+
+        OpenAiResponsesApiAdapter adapter = createAdapter("gpt-6-luna", Duration.ofSeconds(15));
+
+        assertThatThrownBy(() -> adapter.recommend(sampleRequest))
+                .isInstanceOfSatisfying(AiProviderException.class,
+                        ex -> assertThat(ex.category()).isEqualTo(AiFailureCategory.UNAVAILABLE));
+    }
+
+    @Test
     void malformedOrEmptyOutputFailsAsInvalidStructuredResponse() {
         responseBody.set(buildWireResponse("resp_malformed", "gpt-6-luna", "Not Valid JSON {{{", 50, 10));
         responseStatusCode.set(200);

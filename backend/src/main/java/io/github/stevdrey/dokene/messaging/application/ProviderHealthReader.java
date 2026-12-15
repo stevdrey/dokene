@@ -19,6 +19,9 @@ public interface ProviderHealthReader {
         }
     }
 
-    /** Throws the store's data access exception when the row cannot be read; the caller decides what that means. */
+    /**
+     * Throws the store's data access exception when the row cannot be read, after logging it once at warn and counting
+     * it on the store's failure meter; the caller decides what the failure means and need not log it again.
+     */
     ProviderHealthStatus read(MessagingProviderKey provider);
 }

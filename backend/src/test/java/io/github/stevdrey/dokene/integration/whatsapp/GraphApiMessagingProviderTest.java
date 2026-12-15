@@ -616,11 +616,15 @@ class GraphApiMessagingProviderTest {
 
     // --- provider health signal (ADR 0038) -----------------------------------------------------------------------
 
-    /** covers: spec 0023 AC-2, AC-17. Any definitive answer is SUCCESS; only throttling and unusable ones differ. */
+    /**
+     * covers: spec 0023 AC-2, AC-17, issue 497. Any definitive answer is SUCCESS; only sender wide throttling and
+     * unusable answers differ. The pair rate limit 131056 is about one recipient, so it is SUCCESS, also in a 429.
+     */
     @ParameterizedTest
     @CsvSource(nullValues = "-", value = {"200,-,SUCCESS", "400,131026,SUCCESS", "401,190,SUCCESS", "404,-,SUCCESS",
-            "408,-,SUCCESS", "425,-,SUCCESS", "429,-,THROTTLED", "400,130429,THROTTLED", "400,131056,THROTTLED",
-            "302,-,OUTAGE", "500,-,OUTAGE", "503,130429,OUTAGE"})
+            "408,-,SUCCESS", "425,-,SUCCESS", "429,-,THROTTLED", "400,4,THROTTLED", "400,80007,THROTTLED",
+            "400,130429,THROTTLED", "400,131048,THROTTLED", "429,132000,THROTTLED", "400,131056,SUCCESS",
+            "429,131056,SUCCESS", "302,-,OUTAGE", "500,-,OUTAGE", "503,130429,OUTAGE", "503,131056,OUTAGE"})
     void anAnsweredExchangeSignalsByItsStatusAndThrottleCode(int answered, Integer code, ProviderSignalKind signal) {
         status = answered;
         body = code == null ? messageWithId("wamid.SYNTHETIC-0001")

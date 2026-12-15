@@ -7,7 +7,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * {@code maxSendAttempts}: provider attempts per message before a transient failure becomes FAILED.
- * {@code minContactInterval}: no send while another message reached this customer within the interval.
+ * {@code minContactInterval}: no send while, within the interval, another message was sent to this customer or a
+ * send attempt to this customer ended with an unknown outcome (ADR 0028 §3).
  * {@code sendTimeout}: the dispatch deadline on one provider call; past it the outcome is unknown.
  */
 @ConfigurationProperties(prefix = "dokene.messaging")

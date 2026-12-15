@@ -840,6 +840,33 @@ class ApprovedSendJourneyIntegrationTest {
         assertThat(platformAdmissionsSince(testStart)).isEqualTo(1);
     }
 
+    /**
+     * covers: issue 497 (ADR 0041 point 9, ADR 0038 point 3): Meta's pair rate limit (code 131056) is about one
+     * sender and one recipient, so it fails that message as rate limited but starts no tenant pause and does not
+     * degrade provider health, even when Meta answers it with HTTP 429. The tenant's next send goes out.
+     */
+    @Test
+    void aPairRateLimitFailsThatMessageButStartsNoPauseAndKeepsTheProviderHealthy() throws Exception {
+        mapTemplate("GENERAL_FOLLOW_UP");
+        storeProviderHealth("HEALTHY", "now()");
+        GRAPH.sendReply = GraphStub.Reply.PAIR_LIMITED;
+        Message limited = approvedManualMessage(dueCustomer("Lola Marín"));
+
+        MockHttpServletResponse response = send(workspace.operator, limited, "send-" + UUID.randomUUID());
+
+        assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(201);
+        assertThat(body(response).path("attempts")).hasSize(1);
+        assertThat(body(response).path("attempts").path(0).toString()).contains("RATE_LIMITED");
+        assertThat(sendPauses(workspace)).isZero();
+        assertThat(healthState()).isEqualTo("HEALTHY");
+
+        GRAPH.sendReply = GraphStub.Reply.ACCEPTED;
+        Message next = approvedManualMessage(dueCustomer("Mateo Gil"));
+        assertThat(body(send(workspace.operator, next, "send-" + UUID.randomUUID())).path("status").asString())
+                .isEqualTo("SENT");
+        assertThat(GRAPH.sends(workspace)).isEqualTo(2);
+    }
+
     /** covers: issue 496 (ADR 0041 point 9): only a provider 429 pauses a tenant; other answers start no pause. */
     @Test
     void aSendMetaAcceptsOrFailsWithAServerErrorStartsNoPause() throws Exception {
@@ -1470,7 +1497,7 @@ class ApprovedSendJourneyIntegrationTest {
      * APPROVED with two body parameters, and answers sends with a scripted reply while counting them per phone id.
      */
     static final class GraphStub {
-        enum Reply { ACCEPTED, SERVER_ERROR, THROTTLED }
+        enum Reply { ACCEPTED, SERVER_ERROR, THROTTLED, PAIR_LIMITED }
 
         record Request(String phoneNumberId, String authorization, String body) {
         }
@@ -1572,6 +1599,9 @@ class ApprovedSendJourneyIntegrationTest {
                     if (sendReply == Reply.THROTTLED) {
                         reply(exchange, 429, "{\"error\":{\"message\":\"Rate limit hit\",\"type\":"
                                 + "\"OAuthException\",\"code\":130429,\"fbtrace_id\":\"SYNTHETIC-TRACE\"}}");
+                    } else if (sendReply == Reply.PAIR_LIMITED) {
+                        reply(exchange, 429, "{\"error\":{\"message\":\"Pair rate limit hit\",\"type\":"
+                                + "\"OAuthException\",\"code\":131056,\"fbtrace_id\":\"SYNTHETIC-TRACE\"}}");
                     } else if (sendReply == Reply.SERVER_ERROR) {
                         reply(exchange, 500, "{\"error\":{\"message\":\"An unknown error occurred\",\"type\":"
                                 + "\"OAuthException\",\"code\":1,\"fbtrace_id\":\"SYNTHETIC-TRACE\"}}");

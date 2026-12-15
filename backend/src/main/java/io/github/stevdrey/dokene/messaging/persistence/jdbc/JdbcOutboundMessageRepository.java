@@ -349,6 +349,20 @@ public class JdbcOutboundMessageRepository implements OutboundMessageRepository 
     }
 
     @Override
+    public boolean uncertainAttemptToCustomerSince(UUID tenantId, UUID customerId, Instant since) {
+        Boolean uncertain = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM dokene.outbound_messages m
+                    JOIN dokene.outbound_send_attempts a
+                      ON a.tenant_id = m.tenant_id AND a.message_id = m.id
+                    WHERE m.tenant_id = ? AND m.customer_id = ?
+                      AND a.outcome = 'OUTCOME_UNKNOWN' AND a.started_at >= ?)
+                """, Boolean.class, tenantId, customerId, Timestamp.from(since));
+        return Boolean.TRUE.equals(uncertain);
+    }
+
+    @Override
     public MessageEvent appendEvent(MessageEvent e) {
         jdbc.update("""
                 INSERT INTO dokene.outbound_message_events

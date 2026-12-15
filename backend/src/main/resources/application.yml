@@ -194,7 +194,7 @@ dokene:
       # Platform gauges (backlog totals, oldest due age, last ran age). They hold no tenant value and are read only
       # when something reads the meter registry. Each source is read at most once per refresh (10s to 10m).
       refresh: ${DOKENE_OPERATIONS_METRICS_REFRESH:60s}
-      # Ceiling of each platform backlog total (1 to 100000).
+      # Ceiling of each platform backlog total (1 to 100000); a total that reaches it sets its capped gauge to 1.
       count-cap: ${DOKENE_OPERATIONS_METRICS_COUNT_CAP:100000}
   follow-up:
     scheduler:

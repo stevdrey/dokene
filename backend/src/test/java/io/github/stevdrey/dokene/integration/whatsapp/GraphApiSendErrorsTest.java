@@ -42,6 +42,18 @@ class GraphApiSendErrorsTest {
                 .isEqualTo(new FailedTransiently(category));
     }
 
+    /** covers: issue 497. Sender wide throttling pauses the tenant; the pair rate limit and other answers do not. */
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "429, -, true", "400, 4, true", "400, 80007, true", "400, 130429, true", "400, 131048, true",
+            "429, 132000, true", "400, 131056, false", "429, 131056, false", "400, 131026, false", "400, -, false",
+            "400, 131000, false"})
+    void onlySenderWideThrottlingThrottlesTheSender(int status, Integer code, boolean throttles) {
+        OptionalInt metaCode = code == null ? OptionalInt.empty() : OptionalInt.of(code);
+
+        assertThat(GraphApiSendErrors.throttlesSender(status, metaCode)).isEqualTo(throttles);
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {408, 425})
     void anIntermediaryThatTookNothingIsTransient(int status) {

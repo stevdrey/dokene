@@ -98,9 +98,9 @@ public class SendPolicyGate {
                 message.locale(), Optional.empty());
 
         // Step 8 and the ADR 0024 §5 contact frequency bound; the send budget is requireSendBudget, asked last.
+        // An attempt whose outcome is unknown may have arrived, so it holds the customer as a sent message does.
         Duration interval = properties.minContactInterval();
-        if (!interval.isZero()
-                && messages.sentToCustomerSince(message.tenantId(), message.customerId(), now.minus(interval))) {
+        if (!interval.isZero() && contactedSince(message, now.minus(interval))) {
             throw refuse(MessagingErrorCode.CONTACT_FREQUENCY_EXCEEDED);
         }
 
@@ -137,5 +137,10 @@ public class SendPolicyGate {
 
     private static MessagingRefusedException refuse(MessagingErrorCode code) {
         return new MessagingRefusedException(code);
+    }
+
+    private boolean contactedSince(OutboundMessage message, Instant since) {
+        return messages.sentToCustomerSince(message.tenantId(), message.customerId(), since)
+                || messages.uncertainAttemptToCustomerSince(message.tenantId(), message.customerId(), since);
     }
 }
