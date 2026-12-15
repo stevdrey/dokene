@@ -2,7 +2,7 @@
 
 **Status: prepared, not run.** This file is the list of checks for the joint exit gate of Phase 4 (epic [#457](https://github.com/stevdrey/dokene/issues/457), issue [#466](https://github.com/stevdrey/dokene/issues/466), lane C1). No row has a result yet. The run fills in the candidate, the result column and the verdict.
 
-It was prepared against `main` at `1eadf9b`. Every test class and method it names was checked to exist at that commit.
+It was prepared against `main` at `1eadf9b` and brought up to date with `main` at `b12dab8` on 2026-12-15. Every test class and method it names was checked to exist at `b12dab8`.
 
 It follows the shape of the [Phase 3 release certification](phase-3-release-certification.md). Like that record, a finished run proves the scenarios it lists. It does not claim that no other defect exists.
 
@@ -41,7 +41,7 @@ Two facts about CI matter here:
 
 ## Entry conditions
 
-The run starts when every line here is true. State as of `1eadf9b`:
+The run starts when every line here is true. State as of `b12dab8`:
 
 | Lane | Issue | What | On `main` | Record |
 | --- | --- | --- | --- | --- |
@@ -51,15 +51,15 @@ The run starts when every line here is true. State as of `1eadf9b`:
 | A4 | #463 | Scheduler and processing coordinator | yes, PR #479 | covered by the A5 record |
 | A5 | #465 | Distributed scheduler safety | yes, PR #494 | [issue 465](issue-465-distributed-scheduler-safety-verification.md) |
 | B1 | #469 | Provider availability monitoring | yes, PR #476, #480, #482, #510, #511 | none of its own |
-| B2 | #459 | Rate limits and abuse controls | yes, PR #495, #500, #501 | none of its own |
-| B3 | #462 | Operational read model and meters | yes, PR #506, #508 | none of its own |
+| B2 | #459 | Rate limits and abuse controls | yes, PR #495, #500, #501, #554 | none of its own |
+| B3 | #462 | Operational read model and meters | yes, PR #506, #508, #548, #560 | none of its own |
 | B4 | #464 | Operational dashboard | yes, PR #523 | none of its own |
 | B5 | #467 | Backup and restore | yes, PR #514, #539 | [issue 467](issue-467-backup-restore-rehearsal.md) |
-| B6 | #468 | Incident runbooks | **no**, PR #542 is open | `docs/verification/issue-468-incident-tabletop.md`, on that pull request only |
+| B6 | #468 | Incident runbooks | yes, PR #542 | [issue 468](issue-468-incident-tabletop.md) |
 
 Still to do before the run:
 
-- PR #542 merges, so the seven incident runbooks are on the candidate.
+- Issue #468 closes. Its last step is the check of the tabletop evidence against the integrated commit, PR #552 (row P4-INC-01).
 - Issues #469, #462 and #467 are still open although all their work is merged. Close them, or say what is left.
 - The stack below exists and starts from the candidate.
 
@@ -117,8 +117,18 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-DASH-06 | Every meter carries only its listed tags | no | Automated | `operations/application/OperationsPlatformMetersIntegrationTest.everyMeterOfTheFeatureCarriesOnlyItsListedTagKeysAndValues` | |
 | P4-DASH-07 | Nothing depends on the operations module, and it reads only through its ports | no | Automated | `architecture/ModuleDependencyArchitectureTest.operationsOnlyReadsThroughItsPortsAndNothingDependsOnIt` | |
 | P4-DASH-08 | The "Operación" tab shows no identifier outside the contract, and handles `429` and a tenant switch | yes | Automated | `frontend/src/features/operations/__tests__/OperationsDashboard.test.tsx`, `frontend/src/App.operations.test.tsx` | |
-| P4-DASH-09 | On the stack, each role of `TA` opens the tab and sees `TA` only. After the scheduler runs on `I1` and `I2`, the last run is fresh, and stopping both makes it `STALE` | yes | Real stack | screenshots and the summary JSON for `TA` and `TB`, read through each instance | |
+| P4-DASH-09 | On the stack, each role of `TA` opens the tab and sees `TA` only. After the scheduler runs on `I1` and `I2`, the last run is fresh. Then it goes `STALE` and recovers, by the steps in [the stale scheduler check](#the-stale-scheduler-check) | yes | Real stack | screenshots and the summary JSON for `TA` and `TB`, read through each instance, and the summary JSON at each step of the stale check | |
 | P4-DASH-10 | On the stack, `OUT` and a member of `TB` cannot read the summary of `TA` | yes | Real stack | status codes and bodies | |
+
+#### The stale scheduler check
+
+`STALE` needs an instance that answers, with its scheduler on, while the last recorded run is old. Stopping both instances leaves nothing to answer, and an instance with its scheduler switched off answers `DISABLED` instead (`LastRunState.decide`). So P4-DASH-09 uses the wait before the first tick: a started instance runs its first tick only after one full `DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL`.
+
+1. Run `I1` and `I2` with the scheduler on and `DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL=3m`. The default of 1 minute works too, but leaves only a minute for step 4. Startup refuses an interval plus twice the maximum tick duration that is not below `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER`; 3 minutes fits the defaults of 30 seconds and 5 minutes.
+2. After a tick, read the summary: `lastRun.state` is `OK`.
+3. Stop both instances and wait longer than `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` (5 minutes by default).
+4. Start `I1` with the same settings and read the summary before its first tick: `lastRun.state` is `STALE`, and the tab shows "Sin actividad reciente".
+5. Read it again after the first tick: `lastRun.state` is `OK`. Start `I2` again.
 
 ### 2. Rate limits and abuse controls
 
@@ -134,7 +144,8 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-RATE-08 | Webhook intake never holds more work than its bound, and an oversized body is refused unread | yes | Automated | `integration/whatsapp/webhook/verify/WebhookAdmissionTest.racingThreadsNeverHoldMoreThanTheBound`, `BoundedWebhookBodyReaderTest` | |
 | P4-RATE-09 | The edge limits login attempts | no | CI job | `scripts/tests/nginx-login-rate-limit-smoke.sh`, job `nginx-headers` of `Frontend CI` | |
 | P4-RATE-10 | On the stack, `TA` is driven past its send limit through `I1` and `I2` together. The limit holds across both instances, and `TB` can still send to the double | yes | Real stack | counts of admitted and refused sends per instance and tenant, and what the Meta double received | |
-| P4-RATE-11 | On the stack, a throttling answer from the Meta double pauses `TA` only, and health reads `DEGRADED` | no | Real stack | summary JSON for both tenants, and the refusal bodies. The pair limit question of issue #497 is recorded here, not decided | |
+| P4-RATE-11 | On the stack, a throttling answer from the Meta double pauses `TA` only, and health reads `DEGRADED` | no | Real stack | summary JSON for both tenants, and the refusal bodies | |
+| P4-RATE-12 | Meta's pair rate limit (code 131056) fails only that message: no tenant pause, and health stays `HEALTHY` | yes | Automated | `tenant/security/ApprovedSendJourneyIntegrationTest.aPairRateLimitFailsThatMessageButStartsNoPauseAndKeepsTheProviderHealthy` | |
 
 ### 3. Recovery
 
@@ -150,6 +161,7 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-REC-08 | Retries back off and stop at the attempt limit | yes | Automated | `followup/application/FollowUpRetryPolicyTest`, `FollowUpWorkProcessorTest`, and the retry scenario of `FollowUpDistributedSchedulerSafetyIntegrationTest` | |
 | P4-REC-09 | On the stack, `I1` is killed while it holds claims. `I2` takes them over after the lease, nothing is processed twice, and the summary shows the expired claims and then clears | yes | Real stack | ledger counts before and after, the log lines of both instances | |
 | P4-REC-10 | On the stack, an exhausted item of `TA` is recovered through the API by a member of `TA`, and a member of `TB` cannot see or touch it | yes | Real stack | request and response pairs, with ids only | |
+| P4-REC-11 | An uncertain send holds new sends to that customer for one contact interval, also after it is resolved as failed, and only for that customer of that tenant | yes | Automated | `tenant/security/UncertainSendContactHoldIntegrationTest.aSendToACustomerWithAnUncertainAttemptResolvedAsFailedWaitsOutTheInterval`, `.theHoldIsScopedToOneCustomerOfOneTenant` | |
 
 ### 4. No automatic sending
 
@@ -173,7 +185,7 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-REG-02 | The whole frontend suite passes and the build is clean | yes | Automated | `npm test` and `npm run build` in `frontend/` | |
 | P4-REG-03 | The approved send journeys still hold | yes | Automated | `ApprovedSendJourneyIntegrationTest`, `EnglishTemplateSendJourneyIntegrationTest`, `Phase3UnexpectedFailureIntegrationTest` | |
 | P4-REG-04 | The operator's follow up journey still holds | yes | Automated | `FollowUpOperatorJourneySystemTest`, and CI job `operator-journey-helpers` | |
-| P4-REG-05 | Every script test job is green | yes | CI job | the nine jobs of `Script tests` | |
+| P4-REG-05 | Every script test job is green | yes | CI job | the ten jobs of `Script tests` | |
 | P4-REG-06 | Static checks are green | yes | CI job | CodeQL (both languages), Gitleaks, Trivy, Workflow pins, image pins | |
 | P4-REG-07 | On the stack, with the scheduler on in both instances, one operator of `TA` walks the Phase 1 to 3 path in the browser: follow up queue, AI draft, submit, approve, send to the double, delivery report, history | yes | Real stack | screenshots, and the state of the message at each step | |
 | P4-REG-08 | On the stack, the Phase 3 role and tenant checks still refuse what they refused | no | Real stack | a sample of the kill switch and permission rows of `docs/verification/phase-3-security-cases.md`, chosen at the run and listed | |
@@ -190,13 +202,13 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 
 ### 7. Incident rehearsal
 
-These rows need the runbooks of PR #542 on the candidate. Until then every row here is `BLOCKED`.
+The runbooks are in `docs/runbooks/`, on `main` since PR #542.
 
 | ID | Check | Req | Kind | Evidence | Result |
 | --- | --- | --- | --- | --- | --- |
 | P4-INC-01 | The tabletop record covers all seven runbooks and names the candidate, or says why an older commit still stands | yes | Automated | `docs/verification/issue-468-incident-tabletop.md` and its named tests | |
 | P4-INC-02 | Kill switch: decider and executor turn sending off for `TA`, then for everyone, then back on in the runbook's order. Nothing is sent by the flip | yes | Rehearsal | the runbook's evidence table, filled in | |
-| P4-INC-03 | Uncertain sends: the Meta double is made to time out for one send of `TA`. The pair finds it, checks it, resolves it as failed, and sets the manual wait | yes | Rehearsal | the runbook's evidence table, filled in | |
+| P4-INC-03 | Uncertain sends: the Meta double is made to time out for one send of `TA`. The pair finds it, checks it, resolves it as failed, and records when the contact hold ends. A new approved message to that customer is then refused with `409 CONTACT_FREQUENCY_EXCEEDED`, and the double receives nothing | yes | Rehearsal | the runbook's evidence table, filled in | |
 | P4-INC-04 | Provider outage: the Meta double answers with errors until health reads `UNAVAILABLE`, then recovers. One approved send carries the probe | yes | Rehearsal | summary JSON at each step, the refusal bodies | |
 | P4-INC-05 | Stale claims and backlog growth: uses the state left by P4-REC-09 | no | Rehearsal | the runbooks' evidence tables | |
 | P4-INC-06 | Abuse: uses the state left by P4-RATE-10 to tell abuse from a small limit | no | Rehearsal | the runbook's evidence table | |
@@ -208,18 +220,18 @@ These are already known and do not depend on a result. The run confirms each one
 
 | Risk | From | State |
 | --- | --- | --- |
-| No metrics export path, so no meter can be read and no alert exists | tabletop gap G1, ADR 0042 | deferred, needs a decision |
+| No metrics export path, so no meter can be read and no alert exists | tabletop gap G1, ADR 0042 | open, issue #547, PR #562 in review |
 | No signal for uncertain sends or stale dispatch claims except the message list and the log | tabletop gap G2 | open |
 | No screen for follow up recovery, message resolution or the tenant kill switch, and no platform role | tabletop gap G3 | open |
 | A kept dispatch claim of a removed member cannot be resolved, while ADR 0028 says it can | tabletop gap G5 | decided on PR #542: fix the product, issue #550 |
 | No way to read the audit trail in an incident | tabletop gap G9 | needs a decision |
-| The contact interval ignores an uncertain send that was resolved as failed | tabletop gap G10 | decided on PR #542: start a contact hold, issue #549. The manual wait of the runbook covers it until then |
 | No on call rota and no pager | tabletop gap G8 | accepted for now |
 | Backups are encrypted but not signed, and a real `promote` is proven only by the offline test | issue 467 record | open |
-| The pair rate limit pauses the whole tenant | issue #497 | needs a decision |
 | The harness limits of the A5 record, for every row that stays in one JVM | issue 465 record | removed by the real stack rows, if they run |
 
-Gaps G1 to G10 are described in the tabletop record of PR #542.
+Gaps G1 to G10 are described in the [tabletop record](issue-468-incident-tabletop.md).
+
+Two risks first listed here were closed before the run: gap G10, the contact interval that ignored an uncertain send (issue #549, PR #553, row P4-REC-11), and the pair rate limit that paused the whole tenant (issue #497, PR #554, row P4-RATE-12).
 
 ## Open decisions
 
