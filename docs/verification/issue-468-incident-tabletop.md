@@ -173,7 +173,7 @@ None of these blocks a runbook. Each runbook states the gap where it matters and
 | G2 | No meter, no summary field and no notice for uncertain sends or stale dispatch claims | Uncertain sends, stale claims | Check the `SENDING` list of every tenant after any outage, crash or restore |
 | G3 | No screen for three recovery actions: follow up recovery, message resolution, the tenant kill switch. And no platform role, so a maintainer acts only as a member of the tenant | Kill switch, uncertain sends, stale claims, backlog | API calls in a tenant member's session, with the tenant's owner or admin running the step where the maintainers hold no role |
 | G4 | `compose.yaml` passes few settings to the backend. The `observe` mode and the scheduler switches need an extra compose file, and a plain `up -d` drops it | Provider outage, backlog growth | The index explains how to set such a value and how not to lose it |
-| G5 | A dispatch claim whose sending member was removed stays `STARTED`, and the message cannot be resolved until the outcome is recorded as unknown. ADR 0028 says a person can still resolve it | Stale claims | Give the same membership its role back so that recovery can record the outcome. A revoked membership must be reactivated and then accepted again by the former member (ADR 0031), so the path depends on that person. Else escalate |
+| G5 | **Closed on 2026-12-15 by issue [#550](https://github.com/stevdrey/dokene/issues/550).** A dispatch claim whose sending member was removed stayed `STARTED`, and the message could not be resolved until the outcome was recorded as unknown, which depended on the former member. An owner or admin of the tenant now settles such a claim with the resolution call, once it is old enough ([ADR 0028](../adr/0028-manual-dispatch-claim-and-last-moment-send-gate.md) §5) | Stale claims | Nothing by way of the former member any more: the runbook checks the provider's records and then resolves |
 | G6 | Nothing makes the provider fail on a running stack, so no outage or timeout can be drilled live | Provider outage, uncertain sends | Staged integration tests stand in for a live drill |
 | G7 | The health gate reopens only when a send is tried, so a quiet system reads `UNAVAILABLE` long after recovery | Provider outage | Watch Meta's status page, then let one due send carry the probe. With a kill switch off no send runs, so the state cannot change: the kill switch runbook turns sending on for one approved recovery send |
 | G8 | No on call rota and no pager | Every SEV1 outside working hours | Stated in the index as a known gap |
@@ -185,7 +185,7 @@ One drift between documents and code was seen and is not a runbook matter: spec 
 ## Follow ups
 
 - A first joint rehearsal by the two maintainers, as decider and executor, of T4 and T6 at least.
-- Decide G5: either let a resolution settle a claim that recovery must leave, or correct ADR 0028.
+- G5 is closed: a resolution settles a claim that recovery must leave, without restoring the former member (decided on PR #542, built in issue [#550](https://github.com/stevdrey/dokene/issues/550), ADR 0028 §5).
 - G10 is closed: an uncertain attempt starts a contact hold without being recorded as delivered (decided on PR #542, built in issue [#549](https://github.com/stevdrey/dokene/issues/549), ADR 0028 §3). The manual wait is gone from the runbook.
 - Decide G9: a read only way to inspect the audit trail for a tenant.
 - Bring G1, G2 and G3 to the Phase 4 certification as residual risks.

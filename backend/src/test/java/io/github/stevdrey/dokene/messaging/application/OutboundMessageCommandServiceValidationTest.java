@@ -61,7 +61,8 @@ class OutboundMessageCommandServiceValidationTest {
         return new OutboundMessageCommandService(messages, idempotency, customers,
                 new MessageSendGuards(contactPolicies, followUps, grounding, mock(TenantRepository.class)), bindings, safety,
                 new MessageCommandSupport(messages, authorization, contexts, mock(MessageTemplatePreviews.class)),
-                mock(CurrentMembershipAuthorizer.class), audit,
+                mock(CurrentMembershipAuthorizer.class), audit, mock(DispatchClaims.class),
+                new DispatchRecoveryProperties(null, null, null, null), new MessagingDispatchProperties(null, null, null),
                 Clock.fixed(Instant.parse("2026-10-08T12:00:00Z"), ZoneOffset.UTC),
                 new EnglishOutboundProperties(englishEnabled));
     }

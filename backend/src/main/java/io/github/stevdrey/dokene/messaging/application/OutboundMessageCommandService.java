@@ -1,4 +1,4 @@
-// ABOUTME: Transactional T1 to T5 and T12: submit, approve (binding the approval fingerprint), reject, cancel, resolve.
+// ABOUTME: T1 to T5, T12 (after T11 for a stale claim): submit, approve (binding the fingerprint), reject, cancel, resolve.
 // ABOUTME: Order: validate (T12: permission first), permission, idempotency, customer, message lock, domain, audit.
 package io.github.stevdrey.dokene.messaging.application;
 
@@ -22,12 +22,14 @@ import io.github.stevdrey.dokene.messaging.domain.MessagingRefusedException;
 import io.github.stevdrey.dokene.messaging.domain.OutboundMessage;
 import io.github.stevdrey.dokene.messaging.domain.RequestFingerprint;
 import io.github.stevdrey.dokene.messaging.domain.ResolutionOutcome;
+import io.github.stevdrey.dokene.messaging.domain.SendAttempt;
 import io.github.stevdrey.dokene.messaging.domain.Transition;
 import io.github.stevdrey.dokene.tenant.application.CurrentMembershipAuthorizer;
 import io.github.stevdrey.dokene.tenant.application.TenantAccessDeniedException;
 import io.github.stevdrey.dokene.tenant.application.TenantContext;
 import io.github.stevdrey.dokene.tenant.domain.TenantPermission;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,12 +59,15 @@ public class OutboundMessageCommandService {
     private final MessageCommandSupport support;
     private final CurrentMembershipAuthorizer members;
     private final MessageAuditPort audit;
+    private final DispatchClaims claims;
+    private final Duration staleClaimAge;
     private final Clock clock;
 
     public OutboundMessageCommandService(OutboundMessageRepository messages, MessageIdempotencyStore idempotency,
             CustomerRepository customers, MessageSendGuards guards, ApprovalBindingAssembler bindings,
             OutboundSafetyControl safety, MessageCommandSupport support, CurrentMembershipAuthorizer members,
-            MessageAuditPort audit, Clock clock, EnglishOutboundProperties english) {
+            MessageAuditPort audit, DispatchClaims claims, DispatchRecoveryProperties recovery,
+            MessagingDispatchProperties dispatch, Clock clock, EnglishOutboundProperties english) {
         this.english = Objects.requireNonNull(english);
         this.messages = Objects.requireNonNull(messages);
         this.idempotency = Objects.requireNonNull(idempotency);
@@ -73,6 +78,10 @@ public class OutboundMessageCommandService {
         this.support = Objects.requireNonNull(support);
         this.members = Objects.requireNonNull(members);
         this.audit = Objects.requireNonNull(audit);
+        this.claims = Objects.requireNonNull(claims);
+        // Startup checks the claim timeout against this floor only while recovery is on; a resolution never goes below.
+        Duration floor = dispatch.sendTimeout().plus(DispatchRecoveryProcessor.MIN_CLAIM_TIMEOUT_MARGIN);
+        this.staleClaimAge = recovery.claimTimeout().compareTo(floor) > 0 ? recovery.claimTimeout() : floor;
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -184,6 +193,10 @@ public class OutboundMessageCommandService {
      * T12: a member who checked the provider side declares an unknown outcome {@code FAILED}; only that outcome
      * exists, because a message is never marked sent without a provider message id. No provider is called. The note is
      * stored on the resolution row only, like a cancellation note.
+     *
+     * <p>A stale claim whose sender may no longer send is settled here too, because dispatch recovery keeps it (ADR
+     * 0028 §5): its outcome is first recorded as unknown (T11), in the same transaction and as the acting member. Any
+     * other message without an unknown outcome is refused.
      */
     @Transactional
     public CommandResult resolve(ResolutionCommand command) {
@@ -208,6 +221,9 @@ public class OutboundMessageCommandService {
         OutboundMessage message = locked.message();
         context = currentMember(TenantPermission.INTEGRATION_MANAGE, locked.customer());
         Instant now = clock.instant();
+        if (message.status() == MessageStatus.SENDING && !message.outcomeUnknown()) {
+            message = settleStaleClaim(message, context, now);
+        }
         Transition transition = message.resolveFailed(context.membershipId().value(), now);
         OutboundMessage stored = messages.update(message, transition.next());
         MessageResolution resolution = messages.insertResolution(new MessageResolution(UUID.randomUUID(), tenantId,
@@ -219,6 +235,30 @@ public class OutboundMessageCommandService {
         log.info("Unknown send outcome resolved; messageId={}, tenantId={}, statusFrom={}, statusTo={}", stored.id(),
                 tenantId, message.status(), stored.status());
         return support.result(tenantId, stored.id(), Optional.of(resolution), true);
+    }
+
+    /** T11 for a claim recovery must leave alone; the caller holds the customer and message locks. */
+    private OutboundMessage settleStaleClaim(OutboundMessage message, TenantContext actor, Instant now) {
+        SendAttempt claim = claims.findOpen(message.tenantId(), message.id())
+                .orElseThrow(() -> refuseClaim(message, "NO_OPEN_CLAIM"));
+        if (!claim.startedAt().isBefore(now.minus(staleClaimAge))) {
+            // It may still guard a provider call in flight.
+            throw refuseClaim(message, "CLAIM_TOO_RECENT");
+        }
+        if (claims.authorizedSender(claim).isPresent()) {
+            throw refuseClaim(message, "SENDER_STILL_AUTHORIZED");
+        }
+        OutboundMessage unknown = claims.recordUnknown(message, claim, now);
+        log.warn("Stale claim settled for a sender who may no longer send; messageId={}, tenantId={}, attempt={}, "
+                + "senderMembershipId={}, resolvedByMembershipId={}", message.id(), message.tenantId(),
+                claim.attemptNumber(), claim.requestedByMembershipId(), actor.membershipId().value());
+        return unknown;
+    }
+
+    private static MessagingRefusedException refuseClaim(OutboundMessage message, String reason) {
+        log.info("Resolution refused; claim not eligible; messageId={}, tenantId={}, reason={}", message.id(),
+                message.tenantId(), reason);
+        return refuse(MessagingErrorCode.INVALID_TRANSITION);
     }
 
     private CommandResult decide(ApprovalCommand command, ApprovalDecision decision) {

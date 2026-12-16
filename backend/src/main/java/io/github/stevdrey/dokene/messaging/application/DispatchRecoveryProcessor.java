@@ -9,17 +9,12 @@ import io.github.stevdrey.dokene.customer.domain.CustomerId;
 import io.github.stevdrey.dokene.messaging.application.OutboundMessageRepository.ExpiredClaimRef;
 import io.github.stevdrey.dokene.messaging.domain.MessageStatus;
 import io.github.stevdrey.dokene.messaging.domain.OutboundMessage;
-import io.github.stevdrey.dokene.messaging.domain.ProviderSendResult;
 import io.github.stevdrey.dokene.messaging.domain.SendAttempt;
-import io.github.stevdrey.dokene.messaging.domain.SendAttemptOutcome;
-import io.github.stevdrey.dokene.messaging.domain.Transition;
 import io.github.stevdrey.dokene.tenant.application.CurrentMembershipAuthorizer;
 import io.github.stevdrey.dokene.tenant.application.TenantAccessDeniedException;
 import io.github.stevdrey.dokene.tenant.application.TenantContext;
 import io.github.stevdrey.dokene.tenant.application.TenantContextProvider;
-import io.github.stevdrey.dokene.tenant.domain.IdentityId;
 import io.github.stevdrey.dokene.tenant.domain.TenantId;
-import io.github.stevdrey.dokene.tenant.domain.TenantMembershipId;
 import io.github.stevdrey.dokene.tenant.domain.TenantPermission;
 import java.time.Clock;
 import java.time.Duration;
@@ -46,7 +41,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>Each claim is recorded as the member who authorized it, as the inline outcome would have been (ADR 0028 §6), but
  * only while that membership is still active and still holds {@code MESSAGE_SEND}: checked first to build the context,
  * then again inside the transaction under the customer lock. Otherwise, or when the outcome still cannot be recorded,
- * the claim stays as it is and only ids are logged.
+ * the claim stays as it is and only ids are logged. A claim whose member may no longer send is then settled by an owner
+ * or admin through {@link OutboundMessageCommandService#resolve} (issue 550).
  *
  * <p>Claims left in place stay STARTED, so each run continues after the last attempt id the previous run saw and wraps
  * around at the end. Every expired claim is reached within a few runs, however many of them cannot be recorded.
@@ -55,7 +51,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnableConfigurationProperties(DispatchRecoveryProperties.class)
 public class DispatchRecoveryProcessor {
     private static final Logger log = LoggerFactory.getLogger(DispatchRecoveryProcessor.class);
-    private static final ProviderSendResult UNKNOWN = new ProviderSendResult.OutcomeUnknown(Optional.empty());
     /**
      * Slack beyond the dispatch deadline: a claim's start time is stamped before its commit and the provider call, and
      * the inline outcome is recorded after the deadline, so a claim only just older than the deadline may still be live.
@@ -67,16 +62,15 @@ public class DispatchRecoveryProcessor {
     private final TenantContextProvider contexts;
     private final CurrentMembershipAuthorizer currentMembers;
     private final AuditExecutionContext auditExecution;
-    private final MessageAuditPort audit;
+    private final DispatchClaims claims;
     private final DispatchRecoveryProperties properties;
-    private final MessagingDispatchProperties dispatch;
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final AtomicReference<UUID> cursor = new AtomicReference<>();
 
     public DispatchRecoveryProcessor(OutboundMessageRepository messages, CustomerRepository customers,
             TenantContextProvider contexts,
-            CurrentMembershipAuthorizer currentMembers, AuditExecutionContext auditExecution, MessageAuditPort audit,
+            CurrentMembershipAuthorizer currentMembers, AuditExecutionContext auditExecution, DispatchClaims claims,
             DispatchRecoveryProperties properties, MessagingDispatchProperties dispatch,
             PlatformTransactionManager transactionManager, Clock clock) {
         this.messages = Objects.requireNonNull(messages);
@@ -84,9 +78,8 @@ public class DispatchRecoveryProcessor {
         this.contexts = Objects.requireNonNull(contexts);
         this.currentMembers = Objects.requireNonNull(currentMembers);
         this.auditExecution = Objects.requireNonNull(auditExecution);
-        this.audit = Objects.requireNonNull(audit);
+        this.claims = Objects.requireNonNull(claims);
         this.properties = Objects.requireNonNull(properties);
-        this.dispatch = Objects.requireNonNull(dispatch);
         this.transactions = new TransactionTemplate(Objects.requireNonNull(transactionManager));
         this.clock = Objects.requireNonNull(clock);
         Duration minimum = dispatch.sendTimeout().plus(MIN_CLAIM_TIMEOUT_MARGIN);
@@ -156,7 +149,8 @@ public class DispatchRecoveryProcessor {
         if (claim.isEmpty()) {
             return false;
         }
-        Optional<TenantContext> member = authorizingMember(tenantId, claim.get());
+        // Checked without auditing here; the transaction checks it again, audited, under the customer lock.
+        Optional<TenantContext> member = claims.authorizedSender(claim.get());
         if (member.isEmpty()) {
             log.warn("Expired claim kept; authorizing membership no longer allows sending; messageId={}, "
                     + "tenantId={}, membershipId={}", ref.messageId(), ref.tenantId(),
@@ -169,17 +163,8 @@ public class DispatchRecoveryProcessor {
 
     /** The listed attempt, if still STARTED and older than the cutoff (an unlocked read; re-checked later). */
     private Optional<SendAttempt> expiredClaim(ExpiredClaimRef ref, Instant cutoff) {
-        return started(ref.tenantId(), ref.messageId()).filter(attempt -> attempt.id().equals(ref.attemptId()))
+        return claims.findOpen(ref.tenantId(), ref.messageId()).filter(attempt -> attempt.id().equals(ref.attemptId()))
                 .filter(attempt -> attempt.startedAt().isBefore(cutoff));
-    }
-
-    /**
-     * The authorizing membership, still active and holding MESSAGE_SEND, checked without auditing so a claim that stays
-     * blocked writes no denial row on every run. The transaction checks it again, audited, under the customer lock.
-     */
-    private Optional<TenantContext> authorizingMember(TenantId tenantId, SendAttempt claim) {
-        return currentMembers.currentMember(new IdentityId(claim.requestedByActorId()), tenantId,
-                new TenantMembershipId(claim.requestedByMembershipId()), TenantPermission.MESSAGE_SEND);
     }
 
     /** T11 under the customer then message locks, the order every send and delivery transition takes. */
@@ -206,24 +191,14 @@ public class DispatchRecoveryProcessor {
         // Another run or the late inline outcome may have completed the claim while this one waited for the locks.
         boolean stillClaimed = message != null && message.status() == MessageStatus.SENDING
                 && !message.outcomeUnknown()
-                && started(tenantId, messageId).map(SendAttempt::id).filter(claim.id()::equals).isPresent();
+                && claims.findOpen(tenantId, messageId).map(SendAttempt::id).filter(claim.id()::equals).isPresent();
         if (!stillClaimed) {
             log.info("Expired claim already completed; messageId={}, tenantId={}", messageId, tenantId);
             return false;
         }
-        Instant now = clock.instant();
-        Transition unknown = message.completeAttempt(UNKNOWN, now, dispatch.maxSendAttempts());
-        messages.update(message, unknown.next());
-        messages.appendEvent(unknown.event());
-        messages.updateAttempt(claim.completed(UNKNOWN, now));
-        audit.sendOutcomeUnknown(unknown.event());
+        claims.recordUnknown(message, claim, clock.instant());
         log.warn("Expired claim recorded as unknown outcome; messageId={}, tenantId={}, attempt={}", messageId,
                 tenantId, claim.attemptNumber());
         return true;
-    }
-
-    private Optional<SendAttempt> started(UUID tenantId, UUID messageId) {
-        return messages.findAttempts(tenantId, messageId).stream()
-                .filter(attempt -> attempt.outcome() == SendAttemptOutcome.STARTED).findFirst();
     }
 }
