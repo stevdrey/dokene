@@ -133,7 +133,7 @@ What each case produces:
 - The same key again replays the current state (`200`). The same key for another message or version is `409 IDEMPOTENCY_KEY_REUSED`.
 - A concurrent click with another key loses the lock race (`STALE_VERSION` or `INVALID_TRANSITION`).
 - If the outcome cannot be recorded, for example during an audit outage, the claim stays and the message stays `SENDING`: sending halts instead of risking a duplicate.
-- **Recovery.** A scheduled processor finds claims still `STARTED` after `dokene.messaging.recovery.claim-timeout` and records them as unknown outcomes (T11) for a human to resolve (T12). It never calls the provider. It records as the member who authorized the send, and only while that membership is still active and still holds `MESSAGE_SEND`, checked again inside the transaction; otherwise, or if the outcome still cannot be recorded, it leaves the claim in place and logs ids only.
+- **Recovery.** A scheduled processor finds claims still `STARTED` after `dokene.messaging.recovery.claim-timeout` and records them as unknown outcomes (T11) for a human to resolve (T12). It never calls the provider. It records as the member who authorized the send, and only while that membership is still active and still holds `MESSAGE_SEND`, checked again inside the transaction; otherwise, or if the outcome still cannot be recorded, it leaves the claim in place and logs ids only. When the member may no longer send, an owner or admin settles the claim with `POST /api/messages/{messageId}/resolutions`, which records the unknown outcome and the failure in one transaction (issue 550).
 
 Recovery settings:
 

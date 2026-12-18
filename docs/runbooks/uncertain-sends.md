@@ -75,7 +75,7 @@ When the decider is satisfied, an `OWNER` or `ADMIN` of the tenant resolves the 
 
 `FAILED` is the only outcome a person can declare. That is true even when the check in step 2 found that the customer did receive the message: resolve as failed and say so in the note. The status then means "Dokene never got a confirmation", not "the customer got nothing".
 
-A `409 INVALID_TRANSITION` means the message is not an uncertain send right now: either a delivery report settled it in the meantime (read it again), or its claim is still `STARTED` and dispatch recovery has not recorded the outcome yet ([stale claims](stale-claims.md)).
+A `409 INVALID_TRANSITION` means the message is not an uncertain send right now: either a delivery report settled it in the meantime (read it again), or its claim is still `STARTED` and not ready to settle: it is too recent, or the member who sent may still send, so dispatch recovery records the outcome. The log line `Resolution refused; claim not eligible` gives the reason. For a claim whose sender may no longer send, this same call works once the claim is old enough ([stale claims](stale-claims.md#the-sender-may-no-longer-send)).
 
 ### 4. Decide what the customer gets next
 
