@@ -39,6 +39,8 @@ updates:
       - /infra/docker/backend
       - /infra/docker/frontend
       - /infra/docker/keycloak
+      # Same eclipse-temurin pins as /infra/docker/backend; bumped together so check-image-pins.sh sees one digest.
+      - /infra/docker/provider-doubles
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

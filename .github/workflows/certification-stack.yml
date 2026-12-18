@@ -1,0 +1,39 @@
+name: Certification stack
+
+# Starts the stack with two backend instances, proves it with the smoke check and removes it (issue 564, spec 0029).
+# Not a required check. Every provider call goes to an offline double; no secret is used.
+on:
+  pull_request:
+    paths:
+      - 'infra/docker/certification/**'
+      - 'infra/docker/provider-doubles/**'
+      - 'infra/docker/backend/**'
+      - 'infra/docker/keycloak/**'
+      - 'scripts/certification-stack.sh'
+      - 'scripts/lib/certification-stack.sh'
+      - 'scripts/lib/bff-login.sh'
+      - 'compose.yaml'
+      - '.github/workflows/certification-stack.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  up-smoke-down:
+    runs-on: ubuntu-latest
+    # Builds the backend, Keycloak and frontend images, which takes most of the time.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ./scripts/certification-stack.sh up
+      - run: ./scripts/certification-stack.sh smoke
+      - name: Status and logs after a failure
+        if: failure()
+        run: |
+          ./scripts/certification-stack.sh status || true
+          ./scripts/certification-stack.sh logs doubles || true
+          ./scripts/certification-stack.sh logs --tail 200 backend backend-b migrate keycloak || true
+      - name: Remove the stack
+        if: always()
+        run: ./scripts/certification-stack.sh down
