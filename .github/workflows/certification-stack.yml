@@ -12,6 +12,8 @@ on:
       - 'scripts/certification-stack.sh'
       - 'scripts/lib/certification-stack.sh'
       - 'scripts/lib/bff-login.sh'
+      - 'scripts/lib/curl-protected.sh'
+      - 'scripts/lib/provider-test-double.sh'
       - 'compose.yaml'
       - '.github/workflows/certification-stack.yml'
   workflow_dispatch:

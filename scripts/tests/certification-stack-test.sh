@@ -70,12 +70,23 @@ case "$*" in
     *" config --format json") cat "$STUB_FIXTURES/model.json"; exit 0 ;;
     *" ps -a -q backend") [ -n "${STUB_NO_CONTAINERS:-}" ] || printf 'cid-a\n'; exit 0 ;;
     *" ps -a -q backend-b") [ -n "${STUB_NO_CONTAINERS:-}" ] || printf 'cid-b\n'; exit 0 ;;
-    "ps -a -q --filter label=com.docker.compose.project="*) exit 0 ;;
+    "ps -a -q --filter label=com.docker.compose.project="*)
+        [ -n "${STUB_PROJECT_CONTAINERS:-}" ] && printf '%s\n' "$STUB_PROJECT_CONTAINERS"
+        exit 0 ;;
     "network ls"*) exit 0 ;;
 esac
 exit 0
 EOF
 chmod +x "$STUB/docker"
+# A jq that records its arguments when STUB_JQ_LOG is set, then runs the real one. Arguments of a process can be read
+# by any local user, so no secret may be among them.
+REAL_JQ="$(command -v jq)"
+cat > "$STUB/jq" <<EOF
+#!/usr/bin/env bash
+[ -n "\${STUB_JQ_LOG:-}" ] && printf '%s\n' "\$*" >> "\$STUB_JQ_LOG"
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$STUB/jq"
 export STUB_LOG="$WORK/docker.log" STUB_FIXTURES="$WORK/fixtures"
 mkdir -p "$STUB_FIXTURES"; : > "$STUB_LOG"
 
@@ -107,6 +118,9 @@ assert "the workflow runs up, smoke and down" bash -c '
     grep -qF "certification-stack.sh up" "$f" && grep -qF "certification-stack.sh smoke" "$f" && grep -qF "certification-stack.sh down" "$f"' _ "$ROOT_DIR"
 assert "the workflow can be started by hand" grep -q 'workflow_dispatch' "$ROOT_DIR/.github/workflows/certification-stack.yml"
 assert "every workflow action is pinned" "$ROOT_DIR/scripts/check-workflow-pins.sh" "$ROOT_DIR/.github/workflows"
+for path in scripts/lib/provider-test-double.sh scripts/lib/curl-protected.sh scripts/lib/bff-login.sh; do
+    assert "the workflow runs when $path changes" grep -qF "'$path'" "$ROOT_DIR/.github/workflows/certification-stack.yml"
+done
 assert "Dependabot watches the doubles' Dockerfile" grep -qF '/infra/docker/provider-doubles' "$ROOT_DIR/.github/dependabot.yml"
 
 # The synthetic key is written in the override as a literal; it must be the one the doubles accept.
@@ -134,13 +148,21 @@ run unlabeled "STUB_VOLUME=${UNIT_PROJECT}_dokene-postgres" -- down
 assert "down refuses a volume without the certification label with exit 2" code_is 2
 assert "down of an unlabeled volume removes nothing" no_docker_call '(^| )(rm|down)( |$)'
 
+# Containers of a project with this name, but no labelled volume and no state folder here: nothing shows that this
+# script made them.
+run foreign "STUB_PROJECT_CONTAINERS=other-1" -- down
+assert "down refuses containers it cannot show to be its own with exit 2" code_is 2
+assert "down of such a project removes nothing" no_docker_call '(^| )(rm|down)( |$)'
+run nothing -- down
+assert "down of a project with nothing left exits 0" code_is 0
+
 run existing "STUB_VOLUME=${UNIT_PROJECT}_dokene-postgres" "STUB_LABELLED_VOLUME=${UNIT_PROJECT}_dokene-postgres" -- up
 assert "up refuses a project that has a database volume with exit 4" code_is 4
 assert "up of an existing project writes no state" absent "$UNIT_STATE"
 assert "up of an existing project starts nothing" no_docker_call '(^| )(up|build|run)( |$)'
 assert "up of an existing project leaves no lock" absent "$UNIT_LOCK"
 
-for bad in "CERT_SCHEDULER=maybe" "CERT_OUTBOUND=1" "CERT_SCHEDULER_INTERVAL=soon" "CERT_SEND_RATE=0" "CERT_SEND_RATE=31" "CERT_SEND_RATE=x"; do
+for bad in "CERT_SCHEDULER=maybe" "CERT_OUTBOUND=1" "CERT_SCHEDULER_INTERVAL=soon" "CERT_SCHEDULER_INTERVAL=4m" "CERT_SCHEDULER_INTERVAL=240s" "CERT_SCHEDULER_INTERVAL=9999m" "CERT_SEND_RATE=0" "CERT_SEND_RATE=31" "CERT_SEND_RATE=x"; do
     run bad-switch "$bad" -- up
     assert "up refuses $bad with exit 2" code_is 2
     assert "up with $bad writes no state" absent "$UNIT_STATE"
@@ -241,6 +263,28 @@ assert "the saved switches are in the env file" bash -c 'grep -qxF CERT_SCHEDULE
 assert "saving the switches keeps every other line" \
     test "$before" = "$(grep -v '^CERT_\(SCHEDULER\|OUTBOUND\|SEND_RATE\)' "$S/stack.env")"
 assert "the env file keeps mode 600 after a save" mode_is 600 "$S/stack.env"
+refute "a save leaves no temporary file beside the env file" bash -c 'ls -A "$1" | grep -q "stack.env."' _ "$S"
+CERT_SCHEDULER_INTERVAL=239s cs_read_switches
+assert "an interval of 239s is accepted" test $? -eq 0
+CERT_SCHEDULER_INTERVAL=3m cs_read_switches
+assert "an interval of 3m is accepted" test $? -eq 0
+# The backend refuses to start unless the interval plus twice the 30 second tick limit is under its 5 minute stale
+# limit, so the script refuses 240 seconds and more by name instead of starting two backends that fail.
+for bad in 4m 240s 9999m 0s; do
+    CERT_SCHEDULER_INTERVAL="$bad" cs_read_switches 2> "$WORK/interval.err"
+    assert "an interval of $bad is refused with exit 2" test $? -eq 2
+    assert "the refusal of $bad names the variable" grep -q 'CERT_SCHEDULER_INTERVAL' "$WORK/interval.err"
+done
+CERT_SCHEDULER_INTERVAL=20s cs_read_switches
+
+# switches whose backends do not come back: the saved values return to the earlier ones and both backends stop, so
+# the two instances never run with different switches. The stub has no container to inspect, so the wait fails.
+cs_generate_state "$UNIT_STATE"
+run failed-switches CERT_SCHEDULER=true DOKENE_CERT_WAIT_TIMEOUT=1 -- switches
+assert "switches whose backends do not become healthy exits 1" code_is 1
+assert "the earlier switches are saved again" grep -qxF 'CERT_SCHEDULER=false' "$UNIT_STATE/stack.env"
+assert "both backends are stopped after failed switches" grep -qE ' stop( -t [0-9]+)? backend backend-b$' "$STUB_LOG"
+rm -rf -- "$UNIT_STATE"
 
 # ------------------------------------------------------------------------------
 # the clean compose environment (AC-4, AC-12)
@@ -285,8 +329,45 @@ good() {
 }
 check() { ( export PATH="$STUB:$PATH"; cs_provider_check ) 2> "$WORK/check.err"; }
 
+# list NAME: the rendered model lists NAME on both backends, so only the rule under test can fail it.
+list() {
+    cp "$STUB_FIXTURES/model.json" "$WORK/model.bak"
+    jq --arg n "$1" '.services.backend.environment[$n] = "" | .services["backend-b"].environment[$n] = ""' \
+        "$WORK/model.bak" > "$STUB_FIXTURES/model.json"
+}
+unlist() { cp "$WORK/model.bak" "$STUB_FIXTURES/model.json"; }
+
 good
 assert "the provider check passes on the fixed values" check
+# The real model and the real container both hold generated passwords.
+cp "$STUB_FIXTURES/model.json" "$WORK/model.plain"
+jq '.services.postgres.environment.POSTGRES_PASSWORD = "ARGV-MARKER-MODEL"' "$WORK/model.plain" > "$STUB_FIXTURES/model.json"
+list DOKENE_DB_PASSWORD
+write_env "$STUB_FIXTURES/inspect-cid-a.json" http://127.0.0.1:18081/v1 http://127.0.0.1:18080 "DOKENE_DB_PASSWORD=ARGV-MARKER-CONTAINER"
+( export PATH="$STUB:$PATH" STUB_JQ_LOG="$WORK/jq.argv"; cs_provider_check ) 2> "$WORK/check.err"
+assert "the provider check passes with passwords in the model and the container" test $? -eq 0
+assert "the provider check ran jq" test -s "$WORK/jq.argv"
+refute "no value of the model or of a container is an argument of jq" grep -q 'ARGV-MARKER' "$WORK/jq.argv"
+cp "$WORK/model.plain" "$STUB_FIXTURES/model.json"; good
+list DOKENE_AI_OPENAI_BASEURL
+write_env "$STUB_FIXTURES/inspect-cid-a.json" http://127.0.0.1:18081/v1 http://127.0.0.1:18080 "DOKENE_AI_OPENAI_BASEURL=https://api.openai.com/v1"
+refute "a listed second spelling of a provider name fails the check" check
+assert "the reason names the second spelling" grep -q 'second spelling' "$WORK/check.err"
+unlist; good
+list SPRING_APPLICATION_JSON
+write_env "$STUB_FIXTURES/inspect-cid-b.json" http://127.0.0.1:18091/v1 http://127.0.0.1:18090 'SPRING_APPLICATION_JSON={}'
+refute "a listed SPRING_APPLICATION_JSON fails the check" check
+assert "the reason names the configuration loader" grep -q 'loads configuration' "$WORK/check.err"
+unlist; good
+list SPRING_CONFIG_ADDITIONAL_LOCATION
+write_env "$STUB_FIXTURES/inspect-cid-a.json" http://127.0.0.1:18081/v1 http://127.0.0.1:18080 'SPRING_CONFIG_ADDITIONAL_LOCATION=/tmp/x.yml'
+refute "a listed SPRING_CONFIG name fails the check" check
+unlist; good
+jq '.[0].Config.Env |= map(if startswith("JAVA_TOOL_OPTIONS=") then . + " -Ddokene.ai.openai.base-url=https://api.openai.com/v1" else . end)' \
+    "$STUB_FIXTURES/inspect-cid-a.json" > "$WORK/jto.json" && cp "$WORK/jto.json" "$STUB_FIXTURES/inspect-cid-a.json"
+refute "an image variable with another value, such as JAVA_TOOL_OPTIONS, fails the check" check
+assert "the reason names the image" grep -q 'JAVA_TOOL_OPTIONS differs from the image' "$WORK/check.err"
+good
 write_env "$STUB_FIXTURES/inspect-cid-b.json" http://127.0.0.1:18081/v1 http://127.0.0.1:18090
 refute "instance B on instance A's AI port fails the check" check
 good; write_env "$STUB_FIXTURES/inspect-cid-a.json" https://api.openai.com/v1 http://127.0.0.1:18080
@@ -337,9 +418,10 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     DIFF='["SERVER_PORT","DOKENE_PUBLIC_ORIGIN","DOKENE_FOLLOW_UP_SCHEDULER_WORKER_ID","DOKENE_AI_OPENAI_BASE_URL","DOKENE_INTEGRATION_WHATSAPP_GRAPH_BASE_URL"]'
     assert "backend-b has the environment of backend but for the listed differences" \
         q "(.services.backend.environment | delpaths([$DIFF[] | [.]])) == (.services[\"backend-b\"].environment | delpaths([$DIFF[] | [.]]))"
-    for key in network_mode read_only cap_drop security_opt tmpfs secrets restart stop_grace_period depends_on image entrypoint command user; do
-        assert "backend-b has the $key of backend" q ".services.backend.$key == .services[\"backend-b\"].$key"
-    done
+    # Whole services, so a key added to `backend` in compose.yaml and not to `backend-b` fails here.
+    assert "backend-b equals backend but for its build, its health check and the listed values" q "
+        def same: del(.build, .pull_policy, .healthcheck) | .environment |= delpaths([$DIFF[] | [.]]);
+        (.services.backend | same) == (.services[\"backend-b\"] | same)"
     assert "instance B listens on 8082 with its own origin" \
         q '.services["backend-b"].environment | .SERVER_PORT == "8082" and .DOKENE_PUBLIC_ORIGIN == "http://localhost:8082"'
     assert "instance A keeps the default port and origin" \

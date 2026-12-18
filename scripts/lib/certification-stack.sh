@@ -58,7 +58,10 @@ cs_valid_project() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*-cert$ ]]; }
 # cs_write_private FILE MODE: writes standard input to FILE, which is never readable by others even for an instant.
 cs_write_private() {
     local file="$1" mode="$2"
-    ( umask 077; rm -f -- "$file" || exit; set -o noclobber; cat > "$file" ) && chmod "$mode" "$file"
+    local tmp="$file.tmp.$$"
+    # Written beside the target and moved into place, so a failed write leaves the earlier file whole.
+    ( umask 077; rm -f -- "$tmp" || exit; set -o noclobber; cat > "$tmp" ) && chmod "$mode" "$tmp" && mv -f -- "$tmp" "$file" \
+        || { rm -f -- "$tmp"; return 1; }
 }
 
 cs_cleanup() {
@@ -194,8 +197,14 @@ cs_read_switches() {
     CS_SW_RATE="${CERT_SEND_RATE-$CS_SW_RATE}"
     [[ "$CS_SW_SCHEDULER" =~ ^(true|false)$ ]] || { cs_log "certification-stack: CERT_SCHEDULER must be true or false"; return 2; }
     [[ "$CS_SW_OUTBOUND" =~ ^(true|false)$ ]] || { cs_log "certification-stack: CERT_OUTBOUND must be true or false"; return 2; }
-    [[ "$CS_SW_INTERVAL" =~ ^[1-9][0-9]{0,3}(s|m)$ ]] \
-        || { cs_log "certification-stack: CERT_SCHEDULER_INTERVAL must be a duration such as 15s or 1m"; return 2; }
+    # Under 240 seconds: the backend refuses to start unless the interval plus twice its 30 second tick limit is
+    # under its 5 minute stale limit.
+    local seconds=0
+    if [[ "$CS_SW_INTERVAL" =~ ^([1-9][0-9]{0,3})(s|m)$ ]]; then
+        seconds="${BASH_REMATCH[1]}"; [ "${BASH_REMATCH[2]}" = m ] && seconds=$((seconds * 60))
+    fi
+    [ "$seconds" -ge 1 ] && [ "$seconds" -lt 240 ] \
+        || { cs_log "certification-stack: CERT_SCHEDULER_INTERVAL must be a duration from 1s to 239s, such as 15s or 1m"; return 2; }
     [[ "$CS_SW_RATE" =~ ^[1-9][0-9]?$ ]] && [ "$CS_SW_RATE" -le 30 ] \
         || { cs_log "certification-stack: CERT_SEND_RATE must be a whole number from 1 to 30"; return 2; }
 }
@@ -320,13 +329,16 @@ cs_provider_check() {
         image="$(docker image inspect "$(printf '%s' "$inspect" | jq -r '.[0].Image')" 2>/dev/null)" && [ -n "$image" ] \
             || { cs_log "certification-stack: provider check: the image of $service could not be inspected"; failed=1; continue; }
         provider_test_url_ok "$2" && provider_test_url_ok "$3" || { failed=1; continue; }
-        reasons="$(jq -rn --argjson container "$inspect" --argjson image "$image" --argjson model "$model" \
+        # The three documents hold generated passwords, so they reach jq through file descriptors and never as
+        # arguments, which any local user could read (issue 327). printf is a shell builtin.
+        reasons="$(jq -rn --slurpfile container <(printf '%s' "$inspect") --slurpfile image <(printf '%s' "$image") \
+            --slurpfile model <(printf '%s' "$model") \
             --arg service "$service" --arg ai "$2" --arg graph "$3" --arg key "$PROVIDER_TEST_API_KEY" '
             def pairs: map(. as $e | ($e | index("=")) as $p | {key: $e[:$p], value: $e[$p + 1:]}) | from_entries;
             def norm: ascii_upcase | gsub("[^A-Z0-9]"; "");
-            ($container[0].Config.Env // [] | pairs) as $env
-            | ($image[0].Config.Env // [] | pairs) as $base
-            | ($model.services[$service].environment // {}) as $listed
+            ($container[0][0].Config.Env // [] | pairs) as $env
+            | ($image[0][0].Config.Env // [] | pairs) as $base
+            | ($model[0].services[$service].environment // {}) as $listed
             | {
                 DOKENE_AI_PROVIDER: "openai",
                 DOKENE_AI_OPENAI_API_KEY: $key,
@@ -574,13 +586,19 @@ cs_seed() {
 
     # The other three sessions ended with the restart too; their identity ids are read with fresh ones.
     for user in testoperator testviewer certoperator-b; do cs_login a "$user" || return 1; done
+    # smoke sources this file, so every id is checked as a UUID before it is written.
+    local key id uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    local -a identities=()
+    for user in "ID_A_OWNER testuser" "ID_A_OPERATOR testoperator" "ID_A_VIEWER testviewer" \
+                "ID_B_OWNER certowner-b" "ID_B_OPERATOR certoperator-b"; do
+        key="${user%% *}"
+        id="$(cs_identity "${user#* }")"
+        [[ "$id" =~ $uuid ]] || { cs_log "certification-stack: the identity id of ${user#* } could not be read"; return 1; }
+        identities+=("$key=$id")
+    done
     {
         printf 'A=%s\nB=%s\n' "$tenant_a" "$tenant_b"
-        printf 'ID_A_OWNER=%s\n' "$(cs_identity testuser)"
-        printf 'ID_A_OPERATOR=%s\n' "$(cs_identity testoperator)"
-        printf 'ID_A_VIEWER=%s\n' "$(cs_identity testviewer)"
-        printf 'ID_B_OWNER=%s\n' "$(cs_identity certowner-b)"
-        printf 'ID_B_OPERATOR=%s\n' "$(cs_identity certoperator-b)"
+        printf '%s\n' "${identities[@]}"
         printf 'PN_A=%s\nPN_B=%s\nWABA_A=%s\nWABA_B=%s\n' "$CS_PN_A" "$CS_PN_B" "$CS_WABA_A" "$CS_WABA_B"
     } | cs_write_private "$CS_STATE/ids" 600
 }

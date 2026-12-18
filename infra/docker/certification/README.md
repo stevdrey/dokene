@@ -143,13 +143,15 @@ CERT_OUTBOUND=true CERT_SEND_RATE=2 ./scripts/certification-stack.sh switches
 | Variable | Accepted | Default | Sets on both instances |
 | --- | --- | --- | --- |
 | `CERT_SCHEDULER` | `true`, `false` | `false` | the follow up scheduler and the candidate admission switch |
-| `CERT_SCHEDULER_INTERVAL` | a duration such as `15s` or `1m` | `15s` | the scheduler interval |
+| `CERT_SCHEDULER_INTERVAL` | `1s` to `239s`, in seconds or minutes, such as `15s` or `1m` | `15s` | the scheduler interval |
 | `CERT_OUTBOUND` | `true`, `false` | `false` | the global outbound switch |
 | `CERT_SEND_RATE` | `1` to `30` | `30` | sends per tenant per minute |
 
 Only `up` and `switches` read these variables. They check them, save them in `stack.env`, and every other command
 uses the saved values, so the two instances can never run with different switches. A variable you leave out keeps
-its saved value. `switches` recreates both backends, so sessions are lost.
+its saved value. `switches` recreates both backends, so sessions are lost. When the backends do not come back with
+the changed values, `switches` stops both, saves the earlier values again and exits `1`; run `switches` once more to
+start them.
 
 Good to know:
 
@@ -157,8 +159,9 @@ Good to know:
   `CERT_OUTBOUND=true` only lets a person's own send reach the messaging double.
 - `CERT_SCHEDULER` governs the follow up scheduler only. The dispatch recovery and webhook inbox sweepers of each
   instance run as the application defaults say.
-- Keep the interval well under four minutes: the backend refuses to start when the interval plus twice the longest
-  tick is not shorter than the stale limit of the last run (5 minutes by default).
+- The interval must stay under four minutes: the backend refuses to start when the interval plus twice the longest
+  tick is not shorter than the stale limit of the last run (5 minutes by default). The script refuses `240s` and more
+  with exit `2`.
 
 ## Smoke check
 
@@ -183,9 +186,15 @@ so many smoke runs in a row (about ten, with your own calls on top) will meet `4
 `down` removes only this project's containers, network and volume, and its `.certification/dokene-cert/` folder. It
 refuses a project name that does not end in `-cert`, and a volume that does not carry the label
 `io.dokene.certification=true`. It also cleans up a stack whose state folder is gone or whose `up` failed early.
+When a project has containers but neither that labelled volume nor a state folder in this checkout, nothing shows
+that this script made them, so `down` removes nothing and exits `2`.
 
 Another project name: set `DOKENE_CERT_PROJECT` (it must match `^[a-z0-9][a-z0-9_-]*-cert$`). The host ports stay
 the same, so two certification stacks cannot run side by side.
+
+Use one checkout at a time. The project name and the `:cert` image tags belong to the Docker daemon, not to a
+checkout, and the lock lives in each checkout's own `.certification/` folder. Two checkouts that run `up` together
+would overwrite each other's images, and `down` from one checkout removes the stack the other started.
 
 ## No live provider call
 

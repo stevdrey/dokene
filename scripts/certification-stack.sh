@@ -194,20 +194,39 @@ cmd_start() {
     fi
 }
 
+# switches_failed SCHEDULER INTERVAL OUTBOUND RATE: after a failed change, stops both backends, so the two never run
+# with different switches, and saves the earlier values again, so a refused value does not stay saved.
+switches_failed() {
+    cs_compose stop backend backend-b >/dev/null 2>&1
+    CS_SW_SCHEDULER="$1"; CS_SW_INTERVAL="$2"; CS_SW_OUTBOUND="$3"; CS_SW_RATE="$4"
+    cs_save_switches "$CS_STATE" || cs_log "certification-stack: could not save the earlier switches again"
+}
+
 cmd_switches() {
+    local before sw_scheduler sw_interval sw_outbound sw_rate
     select_project
+    # A first read without the lock, so a bad value is refused with exit 2 even while another run holds the lock.
     cs_read_switches "$CS_STATE" || exit "$CS_EXIT_USAGE"
     take_lock
     require_stack
     cs_require_tools
+    # The earlier values, read under the lock, in case the backends do not come back with the changed ones.
+    before="$(unset CERT_SCHEDULER CERT_SCHEDULER_INTERVAL CERT_OUTBOUND CERT_SEND_RATE; cs_read_switches "$CS_STATE" \
+        && printf '%s %s %s %s' "$CS_SW_SCHEDULER" "$CS_SW_INTERVAL" "$CS_SW_OUTBOUND" "$CS_SW_RATE")" \
+        || cs_die 1 "could not read the saved switches"
+    read -r sw_scheduler sw_interval sw_outbound sw_rate <<< "$before"
+    cs_read_switches "$CS_STATE" || exit "$CS_EXIT_USAGE"
     cs_save_switches "$CS_STATE" || cs_die 1 "could not save the switches"
     # --no-deps: recreating keycloak loses the realm, and recreating oidc-bridge leaves both backends and both
     # doubles in a dead network.
-    cs_compose up -d --no-build --no-deps --force-recreate backend backend-b >&2 \
-        || cs_die 1 "the backends could not be recreated"
+    if ! cs_compose up -d --no-build --no-deps --force-recreate backend backend-b >&2; then
+        switches_failed "$sw_scheduler" "$sw_interval" "$sw_outbound" "$sw_rate"
+        cs_die 1 "the backends could not be recreated; both are stopped and the earlier switches are saved again"
+    fi
     if ! cs_wait_healthy backend backend-b; then
         cs_report_failed_start
-        exit 1
+        switches_failed "$sw_scheduler" "$sw_interval" "$sw_outbound" "$sw_rate"
+        cs_die 1 "both backends are stopped and the earlier switches are saved again; run 'switches' to start them"
     fi
     cs_provider_enforce
     print_status
@@ -242,6 +261,11 @@ cmd_down() {
     # existed, is removed too.
     containers="$(docker ps -a -q --filter "label=com.docker.compose.project=$CS_PROJECT")" \
         || cs_die 1 "could not list the containers of $CS_PROJECT"
+    # The labelled volume or the state folder of this checkout shows that this script made the project. With
+    # neither, the containers may belong to another compose project that happens to have this name.
+    if [ -n "$containers" ] && [ -z "$found" ] && [ ! -f "$CS_STATE/stack.env" ]; then
+        cs_die "$CS_EXIT_USAGE" "the project $CS_PROJECT has containers, but no volume with the label $CS_LABEL and no state folder $CS_STATE, so nothing shows that this script made them; nothing was removed"
+    fi
     if [ -n "$containers" ]; then
         # shellcheck disable=SC2086
         docker rm -f -v $containers >/dev/null || cs_die 1 "could not remove the containers of $CS_PROJECT"
