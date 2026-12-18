@@ -31,8 +31,9 @@ import org.springframework.security.web.csrf.DefaultCsrfToken;
 class WebhookSecurityConfiguration {
     static final String WEBHOOK_PATHS = "/webhooks/**";
 
+    /** One step behind the metrics export chain (ADR 0044), which owns every path of the management port. */
     @Bean
-    @Order(Ordered.HIGHEST_PRECEDENCE)
+    @Order(Ordered.HIGHEST_PRECEDENCE + 1)
     SecurityFilterChain webhookSecurityFilterChain(HttpSecurity http, PublicOriginSettings publicOrigin)
             throws Exception {
         http.securityMatcher(WEBHOOK_PATHS)

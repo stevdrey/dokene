@@ -47,7 +47,7 @@ These rows are written, but nobody can read them in an incident today, see [the 
 - `AI_INVOCATION_OUTCOME` rows for AI calls that hit the token budget.
 - Budget refusals of sends write no audit row. Only the log has them.
 
-**Meters**, for alerts once an export path exists (nothing reads them today): `dokene.admission.decisions{kind,outcome,reason}`, `dokene.admission.store.failures{operation}`, `dokene.audit.denials.suppressed{reason,cause}`, `dokene.audit.denials.summaries{result}`, `dokene.audit.denials.tracked.keys`, `dokene.provisioning.refused{reason}`, `dokene.webhook.overloaded`, `dokene.webhook.rejected{reason}`, `dokene.webhook.dropped{reason}`, `dokene.ai.gate.rejections{operation,reason}`, `dokene.ai.tokens`, `dokene.operations.summary.refusals`.
+**Meters**. The [scrape](README.md#meters-and-alerts) exports only `dokene.operations.summary.refusals`; nothing can read the others today: `dokene.admission.decisions{kind,outcome,reason}`, `dokene.admission.store.failures{operation}`, `dokene.audit.denials.suppressed{reason,cause}`, `dokene.audit.denials.summaries{result}`, `dokene.audit.denials.tracked.keys`, `dokene.provisioning.refused{reason}`, `dokene.webhook.overloaded`, `dokene.webhook.rejected{reason}`, `dokene.webhook.dropped{reason}`, `dokene.ai.gate.rejections{operation,reason}`, `dokene.ai.tokens`.
 
 ## Abuse, or a limit that is too small?
 

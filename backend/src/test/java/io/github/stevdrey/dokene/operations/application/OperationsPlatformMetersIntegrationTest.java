@@ -91,6 +91,8 @@ class OperationsPlatformMetersIntegrationTest {
             Map.entry("dokene.followup.scheduler.tick.tenants", Map.of("result",
                     Set.of("VISITED", "DEFERRED", "NOT_ADMITTED"))),
             Map.entry("dokene.followup.scheduler.last.ran.age", Map.of()),
+            Map.entry("dokene.followup.scheduler.active", Map.of("stage", Set.of("GENERATION", "PROCESSING"))),
+            Map.entry("dokene.operations.alert.threshold", Map.of("signal", Set.of("LAST_RAN_AGE", "OLDEST_DUE_AGE"))),
             Map.entry("dokene.followup.backlog.items", Map.of("state",
                     Set.of("PENDING", "DUE", "CLAIMED", "EXPIRED_CLAIM", "RETRY_DUE", "EXHAUSTED"))),
             Map.entry("dokene.followup.backlog.capped", Map.of("state",
