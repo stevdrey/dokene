@@ -46,3 +46,6 @@ __pycache__/
 # Backups and restore state written by scripts/backup-restore.sh (issue 467): archives, generated env and secret files.
 .backups/
 .restore/
+
+# State written by scripts/certification-stack.sh (issue 564): generated env, secret files and the doubles' logs.
+.certification/
