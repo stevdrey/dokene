@@ -16,6 +16,8 @@ ext['tomcat.version'] = '11.0.29'
 ext['postgresql.version'] = '42.7.15'
 // Override Kotlin version to address CVE-2026-53914 in transitive dependencies of com.openai:openai-java
 ext['kotlin.version'] = '2.4.20'
+// Spring Boot 4.2.0 manages Jackson 3.1.8. Remove once Spring Boot manages Jackson 3.1.10 or later (SNYK-JAVA-TOOLSJACKSONCORE-24426172).
+ext['jackson-bom.version'] = '3.1.10'
 
 java {
     toolchain {
