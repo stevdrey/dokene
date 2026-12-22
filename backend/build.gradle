@@ -2,7 +2,7 @@ plugins {
     id 'java'
     id 'org.springframework.boot' version '4.2.0'
     id 'io.spring.dependency-management' version '1.1.7'
-    id 'org.owasp.dependencycheck' version '13.0.0'
+    id 'org.owasp.dependencycheck' version '13.1.0'
 }
 
 group = 'io.github.stevdrey.dokene'
@@ -52,7 +52,7 @@ dependencies {
     // Provides Micrometer MeterRegistry only; every actuator endpoint stays disabled and unexposed (see application.yml).
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.45'
-    implementation 'com.openai:openai-java:5.0.1'
+    implementation 'com.openai:openai-java:5.7.0'
     runtimeOnly 'org.flywaydb:flyway-database-postgresql'
     runtimeOnly 'org.postgresql:postgresql'
 
