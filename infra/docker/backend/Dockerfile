@@ -6,7 +6,7 @@
 # runs with its default flags. A digest bump must keep 27.0.1.1 or later: the guard in each stage fails the build
 # otherwise, and scripts/check-java4shell-runtime.sh --require-patched proves the built image (and 27-jdk stage).
 
-FROM eclipse-temurin:27-jdk@sha256:efb718e704212897cae823d91ac5cc9ce4597419c39449299faee2eadbc8294a AS build
+FROM eclipse-temurin:27-jdk@sha256:aa7488aba88894cbf34bd8f278353741e7382aaa8e53599a21b74dde45bf5351 AS build
 WORKDIR /workspace
 # Java4Shell guard (issue 432): fail the build unless this JVM is a Temurin 27 GA build, 27.0.1.1 or later.
 RUN --mount=type=bind,from=entrypoint,source=java4shell-guard.sh,target=/tmp/java4shell-guard.sh \
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar -x tes
     && cp build/libs/*.jar /workspace/dist/dokene.jar \
     && rm -f /workspace/dist/*-plain.jar
 
-FROM eclipse-temurin:27-jre@sha256:3c6bf5a5c6d9365435904811c1909a6e34a6a10e9244a77443eebc9291d4f0c7 AS runtime
+FROM eclipse-temurin:27-jre@sha256:e75a6c838b4ae25e225bd1c3d9cec1e705a2f451ab766b14315b93882623267d AS runtime
 
 # Java4Shell guard (issue 432): fail the build unless this JVM is a Temurin 27 GA build, 27.0.1.1 or later.
 RUN --mount=type=bind,from=entrypoint,source=java4shell-guard.sh,target=/tmp/java4shell-guard.sh \
