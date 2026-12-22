@@ -1,0 +1,207 @@
+# ABOUTME: Compose override of the certification stack (issue 564): a second backend on port 8082, both offline
+# ABOUTME: provider doubles and fixed provider values. Always used with compose.yaml by scripts/certification-stack.sh.
+#
+# Never use this file alone or with a plain `docker compose`: the script passes the project, a generated env file,
+# compose.yaml, this file and a generated tenant override on every call (spec 0029).
+#
+# The provider values are literals on purpose. Nothing that decides where a provider call goes is read from the
+# caller's shell or `.env`, so a certification run cannot send a real message or spend real AI tokens. The only
+# interpolated values are the CERT_ ones, which the script writes into its own env file.
+#
+# The image tags keep this stack apart from the development stack, which builds and runs the `:local` images from
+# what may be another tree.
+
+# The certification settings both backends share. Per instance values sit on each service.
+x-cert-backend: &cert-backend
+  DOKENE_AI_PROVIDER: openai
+  # The synthetic key of scripts/lib/provider-test-double.sh, the only one the AI double accepts.
+  DOKENE_AI_OPENAI_API_KEY: sk-dokene-test-double-not-a-real-key
+  DOKENE_AI_OPENAI_ADDITIONAL_TRUSTED_HOSTS: ""
+  DOKENE_INTEGRATION_SECRETS_SOURCE: local
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_0_SCOPE: deployment
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_0_REF: cert-app-secret
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_0_PURPOSE: APP_SECRET
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_0_VALUE: CERT-APP-SECRET-SYNTHETIC
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_1_SCOPE: deployment
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_1_REF: cert-verify
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_1_PURPOSE: WEBHOOK_VERIFY_TOKEN
+  DOKENE_INTEGRATION_SECRETS_LOCAL_ENTRIES_1_VALUE: CERT-VERIFY-SYNTHETIC
+  DOKENE_INTEGRATION_WHATSAPP_APP_SECRET_REF: cert-app-secret
+  DOKENE_INTEGRATION_WHATSAPP_VERIFY_TOKEN_REF: cert-verify
+  # The switches. Both instances read the same saved values, so they can never differ (CERT_SCHEDULER, CERT_OUTBOUND,
+  # CERT_SCHEDULER_INTERVAL and CERT_SEND_RATE of the script).
+  DOKENE_FOLLOW_UP_SCHEDULER_ENABLED: "${CERT_SCHEDULER:?written by scripts/certification-stack.sh}"
+  DOKENE_ADMISSION_CANDIDATES_ENABLED: "${CERT_SCHEDULER:?written by scripts/certification-stack.sh}"
+  DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL: "${CERT_SCHEDULER_INTERVAL:?written by scripts/certification-stack.sh}"
+  DOKENE_MESSAGING_OUTBOUND_ENABLED: "${CERT_OUTBOUND:?written by scripts/certification-stack.sh}"
+  DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE: "${CERT_SEND_RATE:?written by scripts/certification-stack.sh}"
+
+x-cert-double: &cert-double
+  image: dokene-provider-doubles:cert
+  # Same loopback as both backends, so each backend reaches its port of the double on 127.0.0.1.
+  network_mode: "service:oidc-bridge"
+  depends_on:
+    oidc-bridge:
+      condition: service_healthy
+  # The caller's ids, so the double can write into its mounted folder on Linux too.
+  user: "${CERT_UID:?written by scripts/certification-stack.sh}:${CERT_GID:?written by scripts/certification-stack.sh}"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+
+services:
+  keycloak:
+    image: dokene-keycloak:cert
+
+  oidc-bridge:
+    ports:
+      # Instance B. Compose adds this to the 8080 port of compose.yaml, which is instance A.
+      - "127.0.0.1:8082:8082"
+
+  migrate:
+    image: dokene-backend:cert
+
+  frontend:
+    image: dokene-frontend:cert
+
+  messaging-double:
+    <<: *cert-double
+    # Relative paths resolve from the folder of compose.yaml.
+    build:
+      context: ./infra/docker/provider-doubles
+    command: ["GraphDouble"]
+    volumes:
+      - "${CERT_STATE_DIR:?written by scripts/certification-stack.sh}/doubles/messaging:/stub"
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/18080 && exec 4<>/dev/tcp/127.0.0.1/18090"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  ai-double:
+    <<: *cert-double
+    # The image `messaging-double` builds.
+    pull_policy: never
+    command: ["AiDouble"]
+    volumes:
+      - "${CERT_STATE_DIR:?written by scripts/certification-stack.sh}/doubles/ai:/stub"
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/18081 && exec 4<>/dev/tcp/127.0.0.1/18091"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Instance A: the backend of compose.yaml with the certification settings on top.
+  backend:
+    image: dokene-backend:cert
+    depends_on:
+      messaging-double:
+        condition: service_healthy
+      ai-double:
+        condition: service_healthy
+    environment:
+      <<: *cert-backend
+      DOKENE_FOLLOW_UP_SCHEDULER_WORKER_ID: cert-a
+      DOKENE_AI_OPENAI_BASE_URL: http://127.0.0.1:18081/v1
+      DOKENE_INTEGRATION_WHATSAPP_GRAPH_BASE_URL: http://127.0.0.1:18080
+    # compose.yaml has on-failure, which would bring a killed instance back.
+    restart: "no"
+    # More than the 30 second shutdown timeout of the follow up scheduler.
+    stop_grace_period: 45s
+
+  # Instance B, written out in full: `extends` would inherit the backend of compose.yaml and not the one above.
+  # It must equal `backend` but for SERVER_PORT, DOKENE_PUBLIC_ORIGIN, the worker id, the two provider URLs and the
+  # health check. scripts/tests/certification-stack-test.sh compares the two rendered services, so a variable added
+  # to compose.yaml and forgotten here fails that test.
+  backend-b:
+    # The image `backend` builds.
+    image: dokene-backend:cert
+    pull_policy: never
+    network_mode: "service:oidc-bridge"
+    depends_on:
+      oidc-bridge:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      messaging-double:
+        condition: service_healthy
+      ai-double:
+        condition: service_healthy
+    environment:
+      <<: *cert-backend
+      SERVER_PORT: "8082"
+      DOKENE_PUBLIC_ORIGIN: http://localhost:8082
+      DOKENE_FOLLOW_UP_SCHEDULER_WORKER_ID: cert-b
+      DOKENE_AI_OPENAI_BASE_URL: http://127.0.0.1:18091/v1
+      DOKENE_INTEGRATION_WHATSAPP_GRAPH_BASE_URL: http://127.0.0.1:18090
+      # From here on, the environment of `backend` in compose.yaml, unchanged.
+      DOKENE_DB_URL: jdbc:postgresql://postgres:5432/${DOKENE_DB_NAME:?Set DOKENE_DB_NAME in .env}
+      DOKENE_DB_USERNAME: ${DOKENE_DB_USERNAME:-dokene_runtime}
+      DOKENE_DB_PASSWORD: ${DOKENE_DB_PASSWORD:?Set DOKENE_DB_PASSWORD in .env}
+      DOKENE_DB_CONNECTION_TIMEOUT_MS: ${DOKENE_DB_CONNECTION_TIMEOUT_MS:-3000}
+      DOKENE_DB_UNAVAILABLE_RETRY_AFTER: ${DOKENE_DB_UNAVAILABLE_RETRY_AFTER:-5s}
+      DOKENE_DB_SOCKET_TIMEOUT: ${DOKENE_DB_SOCKET_TIMEOUT:-30s}
+      DOKENE_DB_STATEMENT_TIMEOUT: ${DOKENE_DB_STATEMENT_TIMEOUT:-25s}
+      DOKENE_TENANT_CONTEXT_KEY_ID: ${DOKENE_TENANT_CONTEXT_KEY_ID:-default}
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_PROVIDER: dokene
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_CLIENT_ID: ${SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_CLIENT_ID:-dokene-bff}
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_CLIENT_SECRET: ${SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_CLIENT_SECRET:?Set SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_CLIENT_SECRET in .env}
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_DOKENE_SCOPE: openid,profile
+      SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_DOKENE_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8081}/realms/dokene
+      SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: ${SERVER_REQUEST_HEADER_FORWARDED_STRATEGY:-none}
+      DOKENE_SESSION_COOKIE_SECURE: ${DOKENE_SESSION_COOKIE_SECURE:-false}
+      DOKENE_SESSION_TIMEOUT: ${DOKENE_SESSION_TIMEOUT:-30m}
+      DOKENE_SESSION_MAX_LIFETIME: ${DOKENE_SESSION_MAX_LIFETIME:-8h}
+      DOKENE_SESSION_REVALIDATION_INTERVAL: ${DOKENE_SESSION_REVALIDATION_INTERVAL:-5m}
+      DOKENE_SESSION_REVALIDATION_GRACE: ${DOKENE_SESSION_REVALIDATION_GRACE:-15m}
+      DOKENE_SESSION_REVALIDATION_TIMEOUT: ${DOKENE_SESSION_REVALIDATION_TIMEOUT:-5s}
+      DOKENE_SESSION_PRE_LOGIN_TIMEOUT: ${DOKENE_SESSION_PRE_LOGIN_TIMEOUT:-5m}
+      DOKENE_CORS_ALLOWED_ORIGINS: ${DOKENE_CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      DOKENE_POST_LOGIN_REDIRECT_URL: ${DOKENE_POST_LOGIN_REDIRECT_URL:-http://localhost:5173/}
+      DOKENE_POST_LOGIN_FAILURE_REDIRECT_URL: ${DOKENE_POST_LOGIN_FAILURE_REDIRECT_URL:-http://localhost:5173/?error=login_failed}
+      DOKENE_PROVISIONING_ENABLED: ${DOKENE_PROVISIONING_ENABLED:-true}
+      DOKENE_PROVISIONING_ALLOW_ALL_IDENTITIES: ${DOKENE_PROVISIONING_ALLOW_ALL_IDENTITIES:-true}
+      DOKENE_PROVISIONING_ALLOWED_IDENTITIES: ${DOKENE_PROVISIONING_ALLOWED_IDENTITIES:-}
+      DOKENE_PROVISIONING_MAX_WORKSPACES_PER_IDENTITY: ${DOKENE_PROVISIONING_MAX_WORKSPACES_PER_IDENTITY:-1000}
+      DOKENE_AI_OPENAI_MODEL: ${DOKENE_AI_OPENAI_MODEL:-gpt-6-luna}
+      DOKENE_AI_OPENAI_TIMEOUT: ${DOKENE_AI_OPENAI_TIMEOUT:-15s}
+      DOKENE_AI_OPENAI_MAX_RETRIES: ${DOKENE_AI_OPENAI_MAX_RETRIES:-0}
+      DOKENE_AI_OPENAI_MAX_OUTPUT_TOKENS: ${DOKENE_AI_OPENAI_MAX_OUTPUT_TOKENS:-}
+      DOKENE_AI_RETRY_MAX_ATTEMPTS: ${DOKENE_AI_RETRY_MAX_ATTEMPTS:-2}
+      DOKENE_AI_RETRY_INITIAL_BACKOFF: ${DOKENE_AI_RETRY_INITIAL_BACKOFF:-250ms}
+      DOKENE_AI_RETRY_MAX_BACKOFF: ${DOKENE_AI_RETRY_MAX_BACKOFF:-2s}
+      DOKENE_AI_RETRY_MIN_ATTEMPT_BUDGET: ${DOKENE_AI_RETRY_MIN_ATTEMPT_BUDGET:-1s}
+      DOKENE_AI_TOKEN_BUDGET_MONTHLY_TOKENS: ${DOKENE_AI_TOKEN_BUDGET_MONTHLY_TOKENS:-2000000}
+      DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_MAX_BODY_BYTES: ${DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_MAX_BODY_BYTES:-4194304}
+      DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_MAX_CONCURRENT_REQUESTS: ${DOKENE_INTEGRATION_WHATSAPP_WEBHOOK_MAX_CONCURRENT_REQUESTS:-8}
+      DOKENE_MESSAGING_ENGLISH_ENABLED: ${DOKENE_MESSAGING_ENGLISH_ENABLED:-false}
+    secrets:
+      - source: DOKENE_TENANT_CONTEXT_SIGNING_KEY
+        target: /run/secrets/dokene/DOKENE_TENANT_CONTEXT_SIGNING_KEY
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    stop_grace_period: 45s
+    # The image's own check is fixed to 8080 and would probe instance A.
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082 && printf 'GET /api/session HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 401 '"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  dokene-postgres:
+    labels:
+      # What `down` asks for before it deletes the volume.
+      io.dokene.certification: "true"
