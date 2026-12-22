@@ -48,7 +48,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'io.micrometer:micrometer-registry-prometheus'
     implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.45'
-    implementation 'com.openai:openai-java:5.0.1'
+    implementation 'com.openai:openai-java:5.7.0'
     runtimeOnly 'org.flywaydb:flyway-database-postgresql'
     runtimeOnly 'org.postgresql:postgresql'
 
