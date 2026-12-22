@@ -6,9 +6,10 @@ afterEach(() => {
   cleanup();
 });
 
-// jsdom has no matchMedia. Emulate width queries from window.innerWidth and notify 'change'
+// Always replace matchMedia: jsdom's own version (31.1.0 and later) reads its internal viewport and ignores the
+// window.innerWidth the tests set. Emulate width queries from window.innerWidth and notify 'change'
 // listeners when a 'resize' event makes a query cross its boundary, as browsers do.
-if (typeof window.matchMedia !== 'function') {
+{
   type Listener = (event: MediaQueryListEvent) => void;
   const evaluate = (query: string) => {
     const width = window.innerWidth;
