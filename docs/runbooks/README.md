@@ -85,7 +85,7 @@ In Prometheus a meter's dots become underscores, with the unit and `_total` for 
 
 | Alert | Go to |
 | --- | --- |
-| `DokeneMetricsMissing` | Check that the backend runs and that the scraper has the token (`401` means it does not). Until it clears, no other alert can fire |
+| `DokeneMetricsMissing` | Check that the backend runs and that the scraper has the token (`401` means it does not). If the scrape answers `200` without `dokene_` series, remove any `management.metrics.tags` or `management.metrics.enable` override. Until it clears, no other alert can fire |
 | `DokeneSchedulerStale`, `DokeneSchedulerRunUnknown`, `DokeneOldestDueWorkTooOld` | [Backlog growth](backlog-growth.md) |
 | `DokeneMetricsReadFailing` | [Backlog growth](backlog-growth.md), with the database as the suspect. The gauges are unknown, not zero |
 | `DokeneProviderUnhealthy`, `DokeneProviderHealthUnknown` | [Provider outage](provider-outage.md). `UNKNOWN` is normal while nobody sends |

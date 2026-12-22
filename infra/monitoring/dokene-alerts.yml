@@ -6,13 +6,16 @@
 groups:
   - name: dokene-operations
     rules:
+      # The last part catches a scrape that answers without the meters, for example after a management.metrics.* override.
       - alert: DokeneMetricsMissing
-        expr: absent(up{job="dokene"}) or up{job="dokene"} == 0
+        expr: >-
+          absent(up{job="dokene"}) or up{job="dokene"} == 0
+          or (up{job="dokene"} == 1 unless on (job, instance) dokene_operations_alert_threshold_seconds)
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: The Dokene meters cannot be scraped, so no other Dokene alert can fire.
+          summary: The Dokene meters cannot be scraped or are missing from the scrape, so no other Dokene alert can fire.
           runbook: docs/runbooks/README.md
 
       # dokene.operations.last-run-stale-after. Silent where no instance runs the scheduler, which is the default.

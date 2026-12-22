@@ -21,7 +21,7 @@ The scheduler, backlog and provider health meters exist, but nothing outside the
 
    | Alert | Fires when |
    | --- | --- |
-   | `DokeneMetricsMissing` | the scrape fails or the target is gone |
+   | `DokeneMetricsMissing` | the scrape fails, the target is gone, or the scrape answers without the meters |
    | `DokeneSchedulerStale` | the scheduler is on and its last run is older than its limit |
    | `DokeneSchedulerRunUnknown` | the scheduler is on and has no readable last run |
    | `DokeneOldestDueWorkTooOld` | processing is on and the oldest due item is older than its limit |
