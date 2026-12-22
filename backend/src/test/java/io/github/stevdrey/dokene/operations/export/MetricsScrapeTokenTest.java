@@ -18,7 +18,7 @@ class MetricsScrapeTokenTest {
     @NullAndEmptySource
     @ValueSource(strings = {"synthetic-31-characters-long-xx", "synthetic token with spaces 0123456789",
         "synthetic-token-with-a-newline-0123456789\n", "synthetic-token-señal-0123456789abcdef",
-        "synthetic-token-#{-0123456789-abcdef", "synthetic=token=0123456789=abcdefghij"})
+        "synthetic-token-#{-0123456789-abcdef", "synthetic-text-=-in-the-middle-of-a-value"})
     void aMissingOrWeakTokenIsRefusedWithoutPrintingIt(String weak) {
         assertThatThrownBy(() -> new MetricsScrapeToken(weak)).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("dokene.operations.metrics.export.token").hasMessageNotContaining("synthetic");
