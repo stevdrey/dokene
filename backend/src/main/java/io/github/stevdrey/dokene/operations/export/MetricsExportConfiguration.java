@@ -5,17 +5,22 @@ package io.github.stevdrey.dokene.operations.export;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -46,7 +51,7 @@ class MetricsExportConfiguration {
      */
     @Bean
     MetricsScrapeToken metricsScrapeToken(
-            @Value("${" + MetricsExportEnvironment.TOKEN + ":}") String token,
+            ConfigurableEnvironment environment,
             @Value("${management.server.port}") int exportPort,
             @Value("${server.port:8080}") int applicationPort) {
         if (exportPort < 1 || exportPort > 65_535) {
@@ -56,11 +61,39 @@ class MetricsExportConfiguration {
         if (exportPort == applicationPort) {
             throw new IllegalStateException(MetricsExportEnvironment.PORT + " must differ from server.port");
         }
-        return new MetricsScrapeToken(token);
+        return new MetricsScrapeToken(token(environment));
     }
 
+    /**
+     * Not {@code @Value}, which would evaluate a "#{" inside the token and quote the token in its error. A "${" is
+     * refused too: Spring would replace it silently, or quote the token when it cannot.
+     */
+    private static String token(ConfigurableEnvironment environment) {
+        boolean placeholder = environment.getPropertySources().stream()
+                .map(source -> source.getProperty(MetricsExportEnvironment.TOKEN_VARIABLE))
+                .anyMatch(value -> value != null && value.toString().contains("${"));
+        if (!placeholder) {
+            try {
+                return environment.getProperty(MetricsExportEnvironment.TOKEN, "");
+            } catch (IllegalArgumentException quotesTheToken) {
+                // Not passed on as the cause: its message holds the value.
+            }
+        }
+        throw new IllegalStateException(MetricsExportEnvironment.TOKEN + " must not contain a placeholder");
+    }
+
+    /**
+     * @throws IllegalStateException when a setting would leave the scrape without meters: a global tag makes each one
+     *         unlisted, and a disabled meter is not registered. The alert rules would then have nothing to compare.
+     */
     @Bean
-    MeterRegistryCustomizer<PrometheusMeterRegistry> exportedMetersOnly() {
+    MeterRegistryCustomizer<PrometheusMeterRegistry> exportedMetersOnly(Environment environment) {
+        for (String setting : new String[] {"management.metrics.tags", "management.metrics.enable"}) {
+            if (!Binder.get(environment).bind(setting, Bindable.mapOf(String.class, String.class))
+                    .orElse(Map.of()).isEmpty()) {
+                throw new IllegalStateException(setting + " must not be set when the metrics export is enabled");
+            }
+        }
         return registry -> registry.config().meterFilter(new ExportedMeters());
     }
 

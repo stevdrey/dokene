@@ -217,6 +217,16 @@ class MetricsExportSystemTest {
     }
 
     @Test
+    void aTokenThatReadsAsAnExpressionStopsStartupWithoutBeingPrinted() {
+        assertThatThrownBy(() -> run("--dokene.operations.metrics.export.enabled=true",
+                "--dokene.operations.metrics.export.port=" + TestSocketUtils.findAvailableTcpPort(),
+                "--DOKENE_OPERATIONS_METRICS_EXPORT_TOKEN=synthetic-token-#{-0123456789-abcdef"))
+                .satisfies(failure -> assertThat(org.assertj.core.util.Throwables.getStackTrace(failure))
+                        .contains("dokene.operations.metrics.export.token must be at least 32")
+                        .doesNotContain("synthetic-token"));
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void everyAlertRuleReadsAnExportedMeterWithAnExportedLabelValue() throws Exception {
         Map<String, Set<String>> exported = samples(scrape("Bearer " + TOKEN).body());

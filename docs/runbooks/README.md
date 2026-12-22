@@ -64,7 +64,7 @@ To turn the scrape on, set these on every backend instance and restart it:
 | Setting | Value |
 | --- | --- |
 | `DOKENE_OPERATIONS_METRICS_EXPORT_ENABLED` | `true` |
-| `DOKENE_OPERATIONS_METRICS_EXPORT_TOKEN` | At least 32 printable characters, for example from `openssl rand -hex 32`. Mount it as a file of that name under `/run/secrets/dokene` |
+| `DOKENE_OPERATIONS_METRICS_EXPORT_TOKEN` | At least 32 letters, digits or `-._~+/`, for example from `openssl rand -hex 32`. Mount it as a file of that name under `/run/secrets/dokene` |
 | `DOKENE_OPERATIONS_METRICS_EXPORT_ADDRESS` | `127.0.0.1` by default. Set another only on a private network the scraper shares: the listener speaks plain HTTP |
 | `DOKENE_OPERATIONS_METRICS_EXPORT_PORT` | `9464` by default, never the application port |
 
@@ -85,12 +85,12 @@ In Prometheus a meter's dots become underscores, with the unit and `_total` for 
 
 | Alert | Go to |
 | --- | --- |
-| `DokeneMetricsMissing` | Check that the backend runs and that the scraper has the token (`401` means it does not). If the scrape answers `200` without `dokene_` series, remove any `management.metrics.tags` or `management.metrics.enable` override. Until it clears, no other alert can fire |
+| `DokeneMetricsMissing` | Check that the backend runs and that the scraper has the token (`401` means it does not). If the scrape answers `200` without `dokene_` series, compare the running version with the rules file. Until it clears, no other alert can fire |
 | `DokeneSchedulerStale`, `DokeneSchedulerRunUnknown`, `DokeneOldestDueWorkTooOld` | [Backlog growth](backlog-growth.md) |
 | `DokeneMetricsReadFailing` | [Backlog growth](backlog-growth.md), with the database as the suspect. The gauges are unknown, not zero |
 | `DokeneProviderUnhealthy`, `DokeneProviderHealthUnknown` | [Provider outage](provider-outage.md). `UNKNOWN` is normal while nobody sends |
 
-The age limits come from `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` and `DOKENE_OPERATIONS_METRICS_OLDEST_DUE_AGE_LIMIT`. Change the setting, not the rule.
+The age limits come from `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` and `DOKENE_OPERATIONS_METRICS_OLDEST_DUE_AGE_LIMIT`. Change the setting, not the rule. Do not set `management.metrics.tags` or `management.metrics.enable`: startup fails with them while the scrape is on.
 
 ## Changing a deployment setting
 

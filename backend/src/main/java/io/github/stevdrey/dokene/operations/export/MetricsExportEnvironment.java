@@ -22,6 +22,8 @@ public final class MetricsExportEnvironment implements EnvironmentPostProcessor,
     static final String PORT = PREFIX + "port";
     static final String ADDRESS = PREFIX + "address";
     static final String TOKEN = PREFIX + "token";
+    /** The name application.yml reads the token from: an environment variable or a mounted secret file. */
+    static final String TOKEN_VARIABLE = "DOKENE_OPERATIONS_METRICS_EXPORT_TOKEN";
     static final int DEFAULT_PORT = 9464;
     static final String LOOPBACK = "127.0.0.1";
     static final String PROPERTY_SOURCE = "dokeneMetricsExport";

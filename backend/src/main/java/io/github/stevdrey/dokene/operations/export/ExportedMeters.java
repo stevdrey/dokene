@@ -24,6 +24,7 @@ final class ExportedMeters implements MeterFilter {
             Map.entry("dokene.followup.backlog.oldest.due.age", Map.of()),
             Map.entry("dokene.followup.scheduler.active", Map.of("stage", Set.of("GENERATION", "PROCESSING"))),
             Map.entry("dokene.followup.scheduler.last.ran.age", Map.of()),
+            Map.entry("dokene.followup.scheduler.run.expected", Map.of()),
             Map.entry("dokene.followup.scheduler.ticks", Map.of("outcome",
                     Set.of("RAN", "DISABLED", "STOPPED", "OVERLAPPING", "TENANTS_UNAVAILABLE", "FAILED"))),
             Map.entry("dokene.followup.scheduler.ticks.cut.short", Map.of()),

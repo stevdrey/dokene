@@ -6,7 +6,7 @@
 groups:
   - name: dokene-operations
     rules:
-      # The last part catches a scrape that answers without the meters, for example after a management.metrics.* override.
+      # The last part catches a scrape that answers without the meters, which no setting should cause.
       - alert: DokeneMetricsMissing
         expr: >-
           absent(up{job="dokene"}) or up{job="dokene"} == 0
@@ -18,12 +18,13 @@ groups:
           summary: The Dokene meters cannot be scraped or are missing from the scrape, so no other Dokene alert can fire.
           runbook: docs/runbooks/README.md
 
-      # dokene.operations.last-run-stale-after. Silent where no instance runs the scheduler, which is the default.
+      # dokene.operations.last-run-stale-after. Silent where no instance runs the scheduler, which is the default, and
+      # until an instance that runs it has been up long enough for its first run (dokene.followup.scheduler.run.expected).
       - alert: DokeneSchedulerStale
         expr: >-
           max by (job) (dokene_followup_scheduler_last_ran_age_seconds)
           > on (job) max by (job) (dokene_operations_alert_threshold_seconds{signal="LAST_RAN_AGE"})
-          and on (job) max by (job) (dokene_followup_scheduler_active) == 1
+          and on (job) max by (job) (dokene_followup_scheduler_run_expected) == 1
         for: 2m
         labels:
           severity: warning
@@ -33,7 +34,7 @@ groups:
 
       - alert: DokeneSchedulerRunUnknown
         expr: >-
-          max by (job) (dokene_followup_scheduler_active) == 1
+          max by (job) (dokene_followup_scheduler_run_expected) == 1
           unless on (job) max by (job) (dokene_followup_scheduler_last_ran_age_seconds) >= 0
         for: 15m
         labels:
@@ -64,13 +65,14 @@ groups:
           summary: An instance repeatedly failed to read {{ $labels.source }}; its gauges are unknown, not zero.
           runbook: docs/runbooks/backlog-growth.md
 
+      # Not by state: an outage that moves between the two states keeps one timer running.
       - alert: DokeneProviderUnhealthy
-        expr: max by (job, provider, state) (dokene_messaging_provider_health_state{state=~"DEGRADED|UNAVAILABLE"}) == 1
+        expr: max by (job, provider) (dokene_messaging_provider_health_state{state=~"DEGRADED|UNAVAILABLE"}) == 1
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: Provider {{ $labels.provider }} is {{ $labels.state }}.
+          summary: Provider {{ $labels.provider }} is DEGRADED or UNAVAILABLE.
           runbook: docs/runbooks/provider-outage.md
 
       # UNKNOWN is also what a provider reads as while nobody sends, so this informs and does not page.
