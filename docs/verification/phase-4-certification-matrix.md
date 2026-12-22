@@ -1,8 +1,8 @@
 # Phase 4 certification matrix (issue 466)
 
-**Status: prepared, not run.** This file is the list of checks for the joint exit gate of Phase 4 (epic [#457](https://github.com/stevdrey/dokene/issues/457), issue [#466](https://github.com/stevdrey/dokene/issues/466), lane C1). No row has a result yet. The run fills in the candidate, the result column and the verdict.
+**Status: prepared, not run.** This file is the list of checks for the joint exit gate of Phase 4 (epic [#457](https://github.com/stevdrey/dokene/issues/457), issue [#466](https://github.com/stevdrey/dokene/issues/466), lane C1). No row has been run yet. Three real stack rows are marked `BLOCKED` until the run drives them, see [the stack](#the-stack). The run fills in the candidate, the result column and the verdict.
 
-It was prepared against `main` at `1eadf9b` and brought up to date with `main` at `b12dab8` on 2026-12-15. Every test class and method it names was checked to exist at `b12dab8`.
+It was prepared against `main` at `1eadf9b` and brought up to date with `main` at `b12dab8` on 2026-12-15. Every test class and method it names was checked to exist at `b12dab8`. The stack section was rewritten on 2026-12-22 for the certification stack of issue #564, and every script, file and setting it names was checked to exist on `main` at `3396d72c`.
 
 It follows the shape of the [Phase 3 release certification](phase-3-release-certification.md). Like that record, a finished run proves the scenarios it lists. It does not claim that no other defect exists.
 
@@ -32,7 +32,7 @@ It follows the shape of the [Phase 3 release certification](phase-3-release-cert
 | Backend suite | link to the run of `./gradlew check` on the candidate, with suite and test counts |
 | Frontend suite | link to the run of `npm test` and `npm run build` on the candidate |
 | Script tests | link to the `Script tests` workflow run on the candidate |
-| Other checks | CodeQL, Security Scans, Workflow pins: links |
+| Other checks | CodeQL, Security Scans, Workflow pins, Certification stack: links |
 
 Two facts about CI matter here:
 
@@ -55,44 +55,45 @@ The run starts when every line here is true. State as of `b12dab8`:
 | B3 | #462 | Operational read model and meters | yes, PR #506, #508, #548, #560 | none of its own |
 | B4 | #464 | Operational dashboard | yes, PR #523 | none of its own |
 | B5 | #467 | Backup and restore | yes, PR #514, #539 | [issue 467](issue-467-backup-restore-rehearsal.md) |
-| B6 | #468 | Incident runbooks | yes, PR #542 | [issue 468](issue-468-incident-tabletop.md) |
+| B6 | #468 | Incident runbooks | yes, PR #542, #552 | [issue 468](issue-468-incident-tabletop.md) |
 
 Still to do before the run:
 
-- Issue #468 closes. Its last step is the check of the tabletop evidence against the integrated commit, PR #552 (row P4-INC-01).
 - Issues #469, #462 and #467 are still open although all their work is merged. Close them, or say what is left.
 - The stack below exists and starts from the candidate.
 
 ## The stack
 
-The issue asks for a real stack with two tenants and two backend instances, and offline provider doubles. **No such stack can be started from `main` today.** This is the largest open item of the certification.
+The issue asks for a real stack with two tenants and two backend instances, and offline provider doubles. That stack is on `main` since PR #565 (issue #564, spec 0029): `./scripts/certification-stack.sh`, described in [`infra/docker/certification/README.md`](../../infra/docker/certification/README.md). The two maintainers settled on 2026-12-15 that the certification keeps two real backend processes, see [open decisions](#open-decisions).
 
-What exists:
+| Piece | How the stack gives it |
+| --- | --- |
+| Two backends on one database | `up` starts instance A on `http://localhost:8080` and instance B on `http://localhost:8082`, from the same image, in a compose project of its own |
+| Two tenants | `up` seeds tenant A and tenant B with no shared member, each with a verified integration and a sendable template mapping. The ids are in `.certification/dokene-cert/ids` |
+| Both offline doubles | one image serves the Meta double and the OpenAI double. Each request line in their logs ends with `instance=a` or `instance=b`, read with `logs doubles` |
+| Scheduler and send switches | `CERT_SCHEDULER`, `CERT_SCHEDULER_INTERVAL`, `CERT_OUTBOUND` and `CERT_SEND_RATE`, applied to both instances by `switches`. All are off or at their default after a plain `up` |
+| Stopping one instance | `stop a\|b` for a normal shutdown, `kill a\|b` to end it at once, `start a\|b` to bring the same container back |
+| Proof that the stack itself works | `smoke`, and the `Certification stack` workflow in CI |
 
-| Piece | Where | State |
-| --- | --- | --- |
-| One backend behind the edge, with PostgreSQL and Keycloak | `compose.yaml`, `./scripts/dev-env.sh up --seed` | works, one backend only |
-| OpenAI double | `scripts/lib/provider-test-double.sh`, CI job `provider-test-double` | works, as a compose override |
-| Meta double (Graph stub) | `docs/verification/issue-149-evidence/scripts/` (`GraphStub.java`, `compose.isolated149.yaml`, `stack149.sh`) | works for the Phase 3 security run, one backend only |
-| Two schedulers against one database | `FollowUpDistributedSchedulerSafetyIntegrationTest` | in one JVM, with Testcontainers PostgreSQL |
-| Two backend processes | `FollowUpWorkLedgerMultiProcessIntegrationTest` | separate JVMs, at the level of the work ledger only |
+What the run has to know about this stack:
 
-What is missing:
+- **Sessions are per instance.** A session lives in the memory of one backend, so a login on instance A gets `401` on instance B. Each row logs in on the instance it calls, with a cookie jar of its own. Login on both needed no shared session store.
+- **The browser reaches instance A only.** Both instances are `localhost`, and a browser does not keep cookies apart by port. A row that asks for a screen uses instance A. The same read through instance B is taken with `curl` as JSON.
+- **Two processes, not two hosts.** Both backends share one loopback and one `oidc-bridge` container. Evidence that needs two network identities cannot come from here, and that limit is listed under [residual risks](#residual-risks-known-before-the-run).
+- **Switches restart both backends.** `switches` recreates both instances and ends their sessions. A row that changes a switch logs in again.
+- **The development stack must be down.** Both stacks use the same host ports.
+- **No setting for lease or claim timeouts yet.** A row that waits on a lease, such as P4-REC-09, waits out the default. If that is too long for the run, a `CERT_` setting for it is a small change to the stack, made before the run and not during it.
 
-- **A second backend.** The `backend` service shares the network of `oidc-bridge`, which holds port 8080, so a second copy cannot simply be scaled up. It needs a compose override with a second backend service and a way for the edge to reach both.
-- **The scheduler switches.** `compose.yaml` does not pass `DOKENE_FOLLOW_UP_SCHEDULER_ENABLED` or the candidate admission switch to the backend, so the override must set them.
-- **Both doubles at once**, on a stack with two backends.
-
-The A5 record says this in its own words: the rate limits of B2 and the composed scheduler have not been exercised across separate processes, and #466 decides whether the certification needs that. See [open decisions](#open-decisions).
+**Rows that wait on the integrated run.** P4-RATE-10, P4-REC-09 and P4-SEND-08 stay required. They are marked `BLOCKED` in the result column until the run drives them on this stack, on the candidate. Their evidence comes from both backends. The tests that run in one JVM are useful, but they do not replace it. The same holds for the harness limits of the A5 record: the rate limits of B2 and the composed scheduler have not been exercised across separate processes until these rows pass.
 
 ### Fixture set
 
 | Name | What | Notes |
 | --- | --- | --- |
-| `TA` | Tenant A | has an owner, an admin, an operator and a viewer; WhatsApp integration set up against the Meta double |
-| `TB` | Tenant B | has an owner and an operator; no member of `TA` is a member of `TB` |
-| `I1`, `I2` | Backend instances | same candidate image, same database, scheduler on in both |
-| `OUT` | An identity with no membership | for the refusal rows |
+| `TA` | Tenant A, `Cert Café Norte` | seeded with an owner, an operator and a viewer; WhatsApp integration set up against the Meta double. No admin is seeded, so a row that needs the admin role invites one at the run and says so in its evidence |
+| `TB` | Tenant B, `Cert Café Sur` | seeded with an owner and an operator; no member of `TA` is a member of `TB` |
+| `I1`, `I2` | Backend instances | instance A and instance B of the stack: same candidate image, same database, scheduler on in both through `CERT_SCHEDULER=true` |
+| `OUT` | An identity with no membership | for the refusal rows. The stack does not seed one, so the run creates it in Keycloak |
 
 ## The matrix
 
@@ -117,17 +118,17 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-DASH-06 | Every meter carries only its listed tags | no | Automated | `operations/application/OperationsPlatformMetersIntegrationTest.everyMeterOfTheFeatureCarriesOnlyItsListedTagKeysAndValues` | |
 | P4-DASH-07 | Nothing depends on the operations module, and it reads only through its ports | no | Automated | `architecture/ModuleDependencyArchitectureTest.operationsOnlyReadsThroughItsPortsAndNothingDependsOnIt` | |
 | P4-DASH-08 | The "Operación" tab shows no identifier outside the contract, and handles `429` and a tenant switch | yes | Automated | `frontend/src/features/operations/__tests__/OperationsDashboard.test.tsx`, `frontend/src/App.operations.test.tsx` | |
-| P4-DASH-09 | On the stack, each role of `TA` opens the tab and sees `TA` only. After the scheduler runs on `I1` and `I2`, the last run is fresh. Then it goes `STALE` and recovers, by the steps in [the stale scheduler check](#the-stale-scheduler-check) | yes | Real stack | screenshots and the summary JSON for `TA` and `TB`, read through each instance, and the summary JSON at each step of the stale check | |
+| P4-DASH-09 | On the stack, each role of `TA` opens the tab and sees `TA` only. After the scheduler runs on `I1` and `I2`, the last run is fresh. Then it goes `STALE` and recovers, by the steps in [the stale scheduler check](#the-stale-scheduler-check) | yes | Real stack | screenshots and the summary JSON for `TA` and `TB`, read through each instance (the tab on `I1`, JSON with `curl` on `I2`), and the summary JSON at each step of the stale check | |
 | P4-DASH-10 | On the stack, `OUT` and a member of `TB` cannot read the summary of `TA` | yes | Real stack | status codes and bodies | |
 
 #### The stale scheduler check
 
 `STALE` needs an instance that answers, with its scheduler on, while the last recorded run is old. Stopping both instances leaves nothing to answer, and an instance with its scheduler switched off answers `DISABLED` instead (`LastRunState.decide`). So P4-DASH-09 uses the wait before the first tick: a started instance runs its first tick only after one full `DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL`.
 
-1. Run `I1` and `I2` with the scheduler on and `DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL=3m`. The default of 1 minute works too, but leaves only a minute for step 4. Startup refuses an interval plus twice the maximum tick duration that is not below `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER`; 3 minutes fits the defaults of 30 seconds and 5 minutes.
+1. Run `I1` and `I2` with the scheduler on and `DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL=3m`. On the stack that is `CERT_SCHEDULER=true CERT_SCHEDULER_INTERVAL=3m ./scripts/certification-stack.sh switches`. The default of 1 minute works too, but leaves only a minute for step 4. Startup refuses an interval plus twice the maximum tick duration that is not below `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER`; 3 minutes fits the defaults of 30 seconds and 5 minutes.
 2. After a tick, read the summary: `lastRun.state` is `OK`.
-3. Stop both instances and wait longer than `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` (5 minutes by default).
-4. Start `I1` with the same settings and read the summary before its first tick: `lastRun.state` is `STALE`, and the tab shows "Sin actividad reciente".
+3. Stop both instances (`stop a`, `stop b`) and wait longer than `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` (5 minutes by default).
+4. Start `I1` with the same settings (`start a`), log in again, and read the summary before its first tick: `lastRun.state` is `STALE`, and the tab shows "Sin actividad reciente".
 5. Read it again after the first tick: `lastRun.state` is `OK`. Start `I2` again.
 
 ### 2. Rate limits and abuse controls
@@ -143,7 +144,7 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-RATE-07 | A tenant over its AI token budget makes no provider call, keeps the rule based workflow, and the budget is per tenant | yes | Automated | `tenant/security/AiTokenBudgetIntegrationTest.aTenantOverBudgetMakesNoProviderCallAndKeepsTheDeterministicWorkflow`, `.theBudgetIsIsolatedPerTenant` | |
 | P4-RATE-08 | Webhook intake never holds more work than its bound, and an oversized body is refused unread | yes | Automated | `integration/whatsapp/webhook/verify/WebhookAdmissionTest.racingThreadsNeverHoldMoreThanTheBound`, `BoundedWebhookBodyReaderTest` | |
 | P4-RATE-09 | The edge limits login attempts | no | CI job | `scripts/tests/nginx-login-rate-limit-smoke.sh`, job `nginx-headers` of `Frontend CI` | |
-| P4-RATE-10 | On the stack, `TA` is driven past its send limit through `I1` and `I2` together. The limit holds across both instances, and `TB` can still send to the double | yes | Real stack | counts of admitted and refused sends per instance and tenant, and what the Meta double received | |
+| P4-RATE-10 | On the stack, `TA` is driven past its send limit through `I1` and `I2` together. The limit holds across both instances, and `TB` can still send to the double | yes | Real stack | counts of admitted and refused sends per instance and tenant, and what the Meta double received from each instance (`instance=a`, `instance=b`). Driven with `CERT_OUTBOUND=true` and a low `CERT_SEND_RATE` | `BLOCKED` until the run |
 | P4-RATE-11 | On the stack, a throttling answer from the Meta double pauses `TA` only, and health reads `DEGRADED` | no | Real stack | summary JSON for both tenants, and the refusal bodies | |
 | P4-RATE-12 | Meta's pair rate limit (code 131056) fails only that message: no tenant pause, and health stays `HEALTHY` | yes | Automated | `tenant/security/ApprovedSendJourneyIntegrationTest.aPairRateLimitFailsThatMessageButStartsNoPauseAndKeepsTheProviderHealthy` | |
 
@@ -159,7 +160,7 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-REC-06 | A crash after a send was handed to the provider becomes an unknown outcome, with no second provider call | yes | Automated | `tenant/security/DispatchRecoveryIntegrationTest.aCrashAfterSubmissionBecomesAnUnknownOutcomeWithoutAnotherProviderCall` | |
 | P4-REC-07 | Only one instance runs dispatch recovery at a time | yes | Automated | `DispatchRecoveryIntegrationTest.onlyOneInstanceRunsRecoveryAtATime` | |
 | P4-REC-08 | Retries back off and stop at the attempt limit | yes | Automated | `followup/application/FollowUpRetryPolicyTest`, `FollowUpWorkProcessorTest`, and the retry scenario of `FollowUpDistributedSchedulerSafetyIntegrationTest` | |
-| P4-REC-09 | On the stack, `I1` is killed while it holds claims. `I2` takes them over after the lease, nothing is processed twice, and the summary shows the expired claims and then clears | yes | Real stack | ledger counts before and after, the log lines of both instances | |
+| P4-REC-09 | On the stack, `I1` is killed while it holds claims. `I2` takes them over after the lease, nothing is processed twice, and the summary shows the expired claims and then clears | yes | Real stack | ledger counts before and after, the log lines of both instances with their worker ids (`cert-a`, `cert-b`). `I1` is ended with `kill a` | `BLOCKED` until the run |
 | P4-REC-10 | On the stack, an exhausted item of `TA` is recovered through the API by a member of `TA`, and a member of `TB` cannot see or touch it | yes | Real stack | request and response pairs, with ids only | |
 | P4-REC-11 | An uncertain send holds new sends to that customer for one contact interval, also after it is resolved as failed, and only for that customer of that tenant | yes | Automated | `tenant/security/UncertainSendContactHoldIntegrationTest.aSendToACustomerWithAnUncertainAttemptResolvedAsFailedWaitsOutTheInterval`, `.theHoldIsScopedToOneCustomerOfOneTenant` | |
 
@@ -174,7 +175,7 @@ Backend test paths are under `backend/src/test/java/io/github/stevdrey/dokene/`.
 | P4-SEND-05 | The follow up module cannot import messaging, and provider health never reaches the send port | yes | Automated | `architecture/ModuleDependencyArchitectureTest.anIntentionalFollowUpToMessagingImportFailsTheRule`, `.providerHealthNeverReachesTheSendPortOrPostsToTheProvider` | |
 | P4-SEND-06 | A message is sent once, only after explicit approval and a member's request, and a refusal after approval reaches Meta zero times | yes | Automated | `tenant/security/ApprovedSendJourneyIntegrationTest.anAiDraftIsSentOnceOnlyAfterExplicitApprovalAndTrackedToDelivery`, `.refusalsAfterApprovalReachMetaZeroTimes` | |
 | P4-SEND-07 | An unknown outcome is kept and never sent again, by the system or by a person | yes | Automated | `tenant/security/OutboundDispatchIntegrationTest.anUnknownOutcomeIsKeptAndNeverResentAutomaticallyOrManually` | |
-| P4-SEND-08 | On the stack, both schedulers run for at least ten ticks over due customers of `TA` and `TB`, with approved messages waiting. The Meta double receives zero send calls, and no message leaves `APPROVED` | yes | Real stack | the double's request log (count by path), the message list of both tenants before and after | |
+| P4-SEND-08 | On the stack, both schedulers run for at least ten ticks over due customers of `TA` and `TB`, with approved messages waiting. The Meta double receives zero send calls, and no message leaves `APPROVED` | yes | Real stack | the tick log lines of both instances, at least ten each (`cert-a`, `cert-b`), the double's request log counted by path and by instance, and the message list of both tenants before and after | `BLOCKED` until the run |
 | P4-SEND-09 | On the stack, turning sending back on with a kill switch sends nothing by itself | yes | Real stack | the double's request log across the flip | |
 
 ### 5. Phase 1 to 3 regression
@@ -223,11 +224,12 @@ These are already known and do not depend on a result. The run confirms each one
 | No metrics export path, so no meter can be read and no alert exists | tabletop gap G1, ADR 0042 | open, issue #547, PR #562 in review |
 | No signal for uncertain sends or stale dispatch claims except the message list and the log | tabletop gap G2 | open |
 | No screen for follow up recovery, message resolution or the tenant kill switch, and no platform role | tabletop gap G3 | open |
-| A kept dispatch claim of a removed member cannot be resolved, while ADR 0028 says it can | tabletop gap G5 | decided on PR #542: fix the product, issue #550 |
+| A kept dispatch claim of a removed member cannot be resolved, while ADR 0028 says it can | tabletop gap G5 | decided on PR #542: fix the product, issue #550, PR #563 in review |
 | No way to read the audit trail in an incident | tabletop gap G9 | needs a decision |
 | No on call rota and no pager | tabletop gap G8 | accepted for now |
 | Backups are encrypted but not signed, and a real `promote` is proven only by the offline test | issue 467 record | open |
-| The harness limits of the A5 record, for every row that stays in one JVM | issue 465 record | removed by the real stack rows, if they run |
+| The harness limits of the A5 record, for every row that stays in one JVM | issue 465 record | removed by the real stack rows, once they pass |
+| The two backends of the stack are two processes on one loopback with one shared `oidc-bridge`, not two hosts | certification stack README | accepted for this run; no row needs two network identities |
 
 Gaps G1 to G10 are described in the [tabletop record](issue-468-incident-tabletop.md).
 
@@ -235,9 +237,9 @@ Two risks first listed here were closed before the run: gap G10, the contact int
 
 ## Open decisions
 
-The run cannot start until the two maintainers settle these. Each open one has a recommendation. Decision 3 is settled.
+The run cannot start until the two maintainers settle these. Each open one has a recommendation. Decisions 1 and 3 are settled.
 
-1. **Does the certification need two real backend processes?** The issue says a real stack with two instances. The A5 record left the question to #466. Recommendation: yes, build the compose override as its own small issue, because the rate limit and scheduler rows (P4-RATE-10, P4-REC-09, P4-SEND-08) are the ones no existing test covers across processes. If the answer is no, those rows become `BLOCKED` with the in process tests as cover, and the harness limits stay as residual risks.
+1. **Does the certification need two real backend processes?** Settled on PR #551 on 2026-12-15: yes. The stack is issue #564, on `main` since PR #565. P4-RATE-10, P4-REC-09 and P4-SEND-08 stay required and are marked `BLOCKED` until the integrated run drives them. The run captures evidence from both backends for the shared rate limit and tenant isolation, for lease takeover with nothing processed twice, and for zero automatic sends, with synthetic data and no live provider call. The tests that run in one JVM do not replace that evidence.
 2. **Which rows are required.** The `Req` column is a proposal. Recommendation: keep every real stack row of areas 3 and 4 required, since they carry the two promises of Phase 4, safe recovery and no automatic sending.
 3. **Does the incident rehearsal come before #468 closes?** Settled on PR #542 on 2026-12-09. PR #542 merges with `Refs #468`. #468 closes once the tabletop evidence is verified against the integrated commit SHA (row P4-INC-01). The joint rehearsal of the kill switch and of uncertain sends, with two tenants and a simulated provider, is a requirement of #466 and runs here as rows P4-INC-02 and P4-INC-03, with P4-INC-04 to P4-INC-07 alongside.
 4. **Who runs and who reads.** Recommendation: split by lane, so that each maintainer runs the rows of the other's lane.
