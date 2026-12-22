@@ -69,4 +69,5 @@ The UI implements the reconciled semantic token layer specified in Issue #37:
 advisory. The only way past it is an entry in `frontend/audit-allowlist.json` that names one GHSA id, states why it is
 acceptable, and carries an expiry date; an expired or malformed entry fails CI, so every exception is re-assessed. Use
 an exception only when no fixed version exists. The first entry, GHSA-fc5q-39xc-vjpf (picomatch ReDoS, no patched
-release, reached only through vite and vitest at build and test time), expires on 2026-12-18.
+release, reached only through vite and vitest at build and test time), expired on 2026-12-18 and was removed: GitHub
+withdrew the advisory on 2026-11-18 as not a security issue, and `npm audit` no longer reports it.
