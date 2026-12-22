@@ -29,5 +29,22 @@ expect reject "HTTP 200 with the 500 body" 200 $P "$VALID"
 expect reject "served as application/json" 500 $J "$VALID"
 expect reject "not JSON" 500 $P '<html>Internal Server Error</html>'
 expect reject "empty body" 500 $P ''
+# qa_password: the three seeded users have their own generated password (issue 314); the users the harness creates
+# share $PW. A seeded user whose variable is empty must stop the login and name the variable.
+# same <what> <expected> <actual>
+same() { if [ "$2" = "$3" ]; then ok=$((ok+1)); echo "ok    $1"; else bad=$((bad+1)); echo "WRONG $1 (expected '$2', got '$3')"; fi; }
+PW=shared-value-12
+export DOKENE_TEST_OWNER_PASSWORD=owner-value-12 DOKENE_TEST_OPERATOR_PASSWORD=operator-value DOKENE_TEST_VIEWER_PASSWORD=viewer-value-1
+same "testuser logs in with the owner password" owner-value-12 "$(qa_password testuser 2>&1)"
+same "testoperator logs in with the operator password" operator-value "$(qa_password testoperator 2>&1)"
+same "testviewer logs in with the viewer password" viewer-value-1 "$(qa_password testviewer 2>&1)"
+same "a fixture user the harness created logs in with the shared password" shared-value-12 "$(qa_password testadmin 2>&1)"
+same "a throwaway user logs in with the shared password" shared-value-12 "$(qa_password qa149rev1234567 2>&1)"
+DOKENE_TEST_OPERATOR_PASSWORD=
+same "an empty seed password names its variable" "DOKENE_TEST_OPERATOR_PASSWORD is not set; run ./scripts/dev-env.sh up, which generates it in .env" "$(qa_password testoperator 2>&1)"
+same "an empty seed password fails" "1" "$(qa_password testoperator >/dev/null 2>&1; echo $?)"
+same "an empty seed password fails qa_login" "1" "$(BFF=http://127.0.0.1:9 qa_login testoperator >/dev/null 2>&1; echo $?)"
+unset DOKENE_TEST_OWNER_PASSWORD
+same "an unset seed password fails too" "1" "$(qa_password testuser >/dev/null 2>&1; echo $?)"
 rm -rf "$_t"
 echo "== selftest149.sh: ok=$ok wrong=$bad"; [ "$bad" = 0 ]
