@@ -235,8 +235,10 @@ the provider ([ADR 0019](../docs/adr/0019-ai-failure-handling-telemetry-and-audi
   `UNAVAILABLE`; on `THROTTLED` the provider's `Retry-After` is honored. Authorization is re-validated before every retry.
   The requested timeout is the total deadline; `dokene.ai.openai.max-retries` must stay `0`.
 - Metrics are registered under `dokene.ai.*` (`attempts` per provider attempt, `outcomes` once per AI invocation, tagged with operation, provider, model and outcome) with a closed tag set (no tenant/customer/actor/correlation tags).
-  Actuator is present only to provide the Micrometer registry: `management.endpoints.access.default=none` and no
-  endpoint or exporter is exposed.
+  Actuator provides the Micrometer registry: `management.endpoints.access.default=none` and no endpoint or exporter is
+  exposed. The one exception is the optional scrape of the operations meters, off by default, on its own port and behind
+  a token (`dokene.operations.metrics.export`, [ADR 0044](../docs/adr/0044-operations-metrics-export.md)). It does not
+  include the `dokene.ai.*` meters.
 - Every terminal invocation writes one `AI_INVOCATION_OUTCOME` audit event (Flyway `V13`, tightened by `V14` and `V15`) with enumerated operation,
   outcome and detail only; never prompts, notes, phone numbers or generated text.
 - Each request has a server-generated correlation id in the log MDC, the `X-Request-Id` response header and the

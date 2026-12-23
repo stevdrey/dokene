@@ -55,7 +55,42 @@ When in doubt between the two, it is a SEV1. A SEV2 becomes a SEV1 the moment a 
 - **The operations summary.** `GET /api/operations/summary`, or the "Operación" tab of the application. Every tenant role can read it. It shows one tenant's follow up backlog, the scheduler's last run and the provider health. The tab does not refresh by itself, use "Actualizar". The summary allows 30 calls per member per minute, then answers `429`.
 - **The backend log.** `./scripts/dev-env.sh logs backend`, or `docker compose logs backend`. Every line carries a `[correlationId]`. The runbooks quote the log lines to search for.
 - **The audit trail.** Kill switch flips, recoveries and resolutions each write an audit row attributed to the member who made the change. Nobody can read those rows in an incident today: the API has no audit route, the application has no audit screen, and the runtime database role cannot read tenant rows without a signed tenant context. The runbooks name the row types so that a later review knows what to expect. As proof of an action, record what you can read: the response of the call, the same resource read again, and the log line the runbook quotes.
-- **Meters.** The runbooks name the Micrometer meters for each incident. Nothing can read them today: no actuator endpoint is exposed and no metrics export path exists ([ADR 0042](../adr/0042-operational-read-model.md)). They are listed so that alerts can be built once an export path exists. Until then, detection is the summary, the log and what users report.
+- **Meters and alerts.** The scheduler, backlog and provider health meters can be scraped and have alert rules, see [below](#meters-and-alerts). The scrape is off by default, and then detection is the summary, the log and what users report. The other meters the runbooks name (admission, audit, AI, webhook, provisioning) are not exported ([ADR 0044](../adr/0044-operations-metrics-export.md)).
+
+## Meters and alerts
+
+To turn the scrape on, set these on every backend instance and restart it:
+
+| Setting | Value |
+| --- | --- |
+| `DOKENE_OPERATIONS_METRICS_EXPORT_ENABLED` | `true` |
+| `DOKENE_OPERATIONS_METRICS_EXPORT_TOKEN` | At least 32 letters, digits or `-._~+/`, for example from `openssl rand -hex 32`. Mount it as a file of that name under `/run/secrets/dokene` |
+| `DOKENE_OPERATIONS_METRICS_EXPORT_ADDRESS` | `127.0.0.1` by default. Set another only on a private network the scraper shares: the listener speaks plain HTTP |
+| `DOKENE_OPERATIONS_METRICS_EXPORT_PORT` | `9464` by default, never the application port |
+
+Then point Prometheus at it. The rules expect the job name `dokene`:
+
+```yaml
+rule_files: [dokene-alerts.yml]   # infra/monitoring/dokene-alerts.yml
+scrape_configs:
+  - job_name: dokene
+    metrics_path: /actuator/prometheus
+    authorization:
+      credentials_file: /run/secrets/dokene-scrape-token
+    static_configs:
+      - targets: ["backend.internal:9464"]
+```
+
+In Prometheus a meter's dots become underscores, with the unit and `_total` for counters at the end: `dokene.followup.backlog.oldest.due.age` is `dokene_followup_backlog_oldest_due_age_seconds`.
+
+| Alert | Go to |
+| --- | --- |
+| `DokeneMetricsMissing` | Check that the backend runs and that the scraper has the token (`401` means it does not). If the scrape answers `200` without `dokene_` series, compare the running version with the rules file. Until it clears, no other alert can fire |
+| `DokeneSchedulerStale`, `DokeneSchedulerRunUnknown`, `DokeneOldestDueWorkTooOld` | [Backlog growth](backlog-growth.md) |
+| `DokeneMetricsReadFailing` | [Backlog growth](backlog-growth.md), with the database as the suspect. The gauges are unknown, not zero |
+| `DokeneProviderUnhealthy`, `DokeneProviderHealthUnknown` | [Provider outage](provider-outage.md). `UNKNOWN` is normal while nobody sends |
+
+The age limits come from `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` and `DOKENE_OPERATIONS_METRICS_OLDEST_DUE_AGE_LIMIT`. Change the setting, not the rule. Do not set `management.metrics.tags` or `management.metrics.enable`: startup fails with them while the scrape is on.
 
 ## Changing a deployment setting
 

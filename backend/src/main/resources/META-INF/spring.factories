@@ -1,2 +1,4 @@
 org.springframework.boot.diagnostics.FailureAnalyzer=\
 io.github.stevdrey.dokene.integration.secrets.SecretBindFailureAnalyzer
+org.springframework.boot.EnvironmentPostProcessor=\
+io.github.stevdrey.dokene.operations.export.MetricsExportEnvironment

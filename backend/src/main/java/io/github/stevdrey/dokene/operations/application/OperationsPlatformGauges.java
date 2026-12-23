@@ -48,6 +48,10 @@ public final class OperationsPlatformGauges implements MeterBinder {
 
     @Override
     public void bindTo(MeterRegistry registry) {
+        // Present at zero from the start: a rate over a counter that first appears at 1 would miss that failure.
+        for (MetricsSource source : MetricsSource.values()) {
+            registry.counter(OperationsTelemetry.METRICS_READ_FAILURES, "source", source.name());
+        }
         items(registry, "PENDING", PlatformBacklog::pending);
         items(registry, "DUE", PlatformBacklog::due);
         items(registry, "CLAIMED", PlatformBacklog::claimed);
