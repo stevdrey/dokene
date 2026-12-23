@@ -5,6 +5,8 @@
 # Headers, cookie values and URLs (callback code, CSRF token) stay off curl's command line (issue 327).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/scripts/lib/curl-protected.sh" || { echo "scripts/lib/curl-protected.sh not found" >&2; return 1 2>/dev/null || exit 1; }
 BFF=${BFF:-http://localhost:8080}
+# Password of the users the harness itself creates (testadmin, testowner2, testoperator2, testnone, throwaway ones).
+# The three seeded users have their own; see qa_password.
 PW=${DOKENE_TEST_USER_PASSWORD:-testpassword}
 QA_TMP=${QA_TMP:-$(mktemp -d)}
 OUTD=${OUTD:?set OUTD to the output directory}
@@ -14,13 +16,25 @@ RUN=${RUN:-$(date +%s | cut -c4-10)}
 mkdir -p "$OUTD"
 
 # --- sessions ---------------------------------------------------------------------------------------------------------
+# qa_password <user>: the seed generates one password per seeded user (issue 314, scripts/dev-env.sh); every other
+# user was created by the harness with $PW. Fails when a seeded user's variable is empty.
+qa_password() {
+  local v
+  case $1 in
+    testuser) v=DOKENE_TEST_OWNER_PASSWORD;; testoperator) v=DOKENE_TEST_OPERATOR_PASSWORD;;
+    testviewer) v=DOKENE_TEST_VIEWER_PASSWORD;; *) printf '%s' "$PW"; return;;
+  esac
+  [ -n "${!v:-}" ] || { echo "$v is not set; run ./scripts/dev-env.sh up, which generates it in .env" >&2; return 1; }
+  printf '%s' "${!v}"
+}
 qa_login() { # user -> cookie jar at $QA_TMP/jar-<user>.txt
-  local u=$1 j=$QA_TMP/jar-$1.txt h=$QA_TMP/h.$$ b=$QA_TMP/b.$$; rm -f "$j"
+  local u=$1 j=$QA_TMP/jar-$1.txt h=$QA_TMP/h.$$ b=$QA_TMP/b.$$ pw; rm -f "$j"
+  pw=$(qa_password "$u") || return 1
   curl -s -c "$j" -D "$h" -o "$b" "$BFF/oauth2/authorization/dokene"
   local l; l=$(grep -i '^location:' "$h" | tr -d '\r\n' | awk '{print $2}')
   curl -s -c "$j" -b "$j" -o "$b" "$l"
   local a; a=$(grep -o 'action="[^"]*"' "$b" | head -1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')
-  printf '%s' "$PW" | curl -s -c "$j" -b "$j" -D "$h" -o "$b" --data-urlencode "username=$u" --data-urlencode "password@-" "$a"
+  printf '%s' "$pw" | curl -s -c "$j" -b "$j" -D "$h" -o "$b" --data-urlencode "username=$u" --data-urlencode "password@-" "$a"
   l=$(grep -i '^location:' "$h" | tr -d '\r\n' | awk '{print $2}'); curl -s -c "$j" -b "$j" -o "$b" "$l"
   rm -f "$h" "$b"
 }
