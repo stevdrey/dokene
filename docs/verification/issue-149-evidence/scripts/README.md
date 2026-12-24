@@ -10,7 +10,7 @@ All values are synthetic: the Meta ids, phone numbers, tokens and the three cana
 | --- | --- |
 | `GraphStub.java` | Stand-in for the Graph API on `127.0.0.1:18080` inside the backend's network namespace. Behaviour is set through files in `stub/` (`send`, `templates`, `phones`, `delay.ms`); it logs every request with the bearer it saw as `A`, `B`, `other` or `none`, never the value. |
 | `stack149.sh` | Starts the stub, writes `out/compose.qa149.yaml` (local secret source with the canaries, stub base URL, short inbox and park windows, switches and limits from `QA149_OUTBOUND`, `QA149_RATE`, `QA149_TEMPLATE_MAX_AGE`) and restarts the backend with it. |
-| `fixtures149.sh` | One-off: creates the four extra Keycloak users, tenant B, the memberships, both integrations (proven against the stub) and both template mappings; writes `out/ids`. |
+| `fixtures149.sh` | One-off: creates the four extra Keycloak users, tenant B, the memberships (each one invited by the owner and accepted by the invitee, so it ends `ACTIVE`), both integrations (proven against the stub) and both template mappings; writes `out/ids`. |
 | `env149.sh` | Prelude every suite sources: `.env`, the helpers, seven logins, `out/ids`, and a fixture check that re-proves the integrations and re-maps the templates when an earlier run left them changed. |
 | `qa149.sh` | Helpers: `req` (BFF call with CSRF and tenant header), problem body checks, `psqlq`, stub control, snapshots of the row counts, the recorder (`rec`, `chk`, `summary`) and API fixtures (`mk_customer`, `ready_approved`, `hook_post`, …). |
 | `sec149-<group>.sh` | One suite per matrix group: `perm`, `idor`, `rls`, `csrf`, `appr`, `tmpl`, `cons`, `dup`, `hook`, `kill`, `sec`. |
@@ -18,7 +18,7 @@ All values are synthetic: the Meta ids, phone numbers, tokens and the three cana
 | `sec149-inprocess.sh` | P3-PERM-13, P3-HOOK-12, P3-SEC-09, P3-SEC-11, P3-KILL-07 and every automated fixture the matrix names, run as backend tests on the same commit. |
 | `run-all.sh` | The whole thing in order, into `out/`. |
 | Fault helpers in `qa149.sh` | `revoke_runtime_select` / `restore_runtime_select` take a table's `SELECT` away from the runtime role for P3-KILL-07 and always put it back: an EXIT/INT/TERM trap restores it if the script dies or is interrupted, and the caller's own handlers are saved and put back. `runtime_grants` reads the role's privileges on a table. |
-| `selftest149.sh` | Offline self-test of `problem_exact`, the exact ADR 0023 §4.4 body check P3-KILL-07 uses: the closed `500 INTERNAL_ERROR` passes; a code added to the default body, extra members, a wrong code, status or media type are rejected. Needs only bash and jq. |
+| `selftest149.sh` | Offline self-test of `problem_exact`, the exact ADR 0023 §4.4 body check P3-KILL-07 uses: the closed `500 INTERNAL_ERROR` passes; a code added to the default body, extra members, a wrong code, status or media type are rejected. Also covers `qa_password` and the calls `ensure_active_member` makes from each membership state. Needs only bash and jq. |
 | `isolated149.sh` + `compose.isolated149.yaml` | Optional prelude for a second stack beside a standard one: project `dokene-qa149`, own image tags, host ports 28080/28081/25173/25432, and a generated `.curlrc` (plus a mapping proxy for Chromium) so every URL still reads `localhost:8080/8081/5173`. |
 
 ## Running
@@ -39,6 +39,10 @@ Logins: `testuser`, `testoperator` and `testviewer` come from the standard seed 
 passwords (`DOKENE_TEST_OWNER_PASSWORD`, `DOKENE_TEST_OPERATOR_PASSWORD`, `DOKENE_TEST_VIEWER_PASSWORD` in `.env`,
 written by `./scripts/dev-env.sh up`). The four users `fixtures149.sh` creates and the throwaway ones share one harness
 password. `qa_password` in `qa149.sh` picks the right one per user; `selftest149.sh` covers it offline.
+
+Memberships: since #317 a new membership is `INVITED` until the invitee accepts it. `ensure_active_member` in
+`qa149.sh` invites, reactivates a `REVOKED` one, fixes the role and accepts as the invitee, so a rerun of
+`fixtures149.sh` also repairs members an earlier run left `INVITED`. `selftest149.sh` covers its steps offline.
 
 To run beside a standard dev stack without touching it, source `isolated149.sh` first in every shell, then
 `docker compose up -d --build` (the `:qa149` images), `scripts/seed-local-qa.sh`, `fixtures149.sh` and `run-all.sh`.

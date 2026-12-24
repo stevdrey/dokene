@@ -110,10 +110,11 @@ req $A_OWNER "$A" PUT "/api/memberships/$ID_A_OPERATOR/role" '{"role":"OPERATOR"
 echo "== P3-PERM-18 revoked membership, old session (throwaway identity)"
 TMPU=qa149rev$RUN; kc_create_user $TMPU >/dev/null; qa_login $TMPU; TMPID=$(identity $TMPU)
 req $A_OWNER "$A" POST /api/memberships "{\"identityId\":\"$TMPID\",\"role\":\"OPERATOR\"}"; c1=$CODE
+accept_invitation $TMPU "$A"; ca=$CODE  # issue 317: the membership is INVITED until its invitee accepts it
 read -r CA PA MA <<< "$(ready_approved $A_OPERATOR "$A" "PERM18 $RUN")"
 send $TMPU "$A" "$MA" qa149-$RUN-probe "\"0\""; c2=$CODE  # stale on purpose: proves the session works before the revoke
 req $A_OWNER "$A" DELETE "/api/memberships/$TMPID" -; c3=$CODE
-chk P3-PERM-18 $H "member added, usable (409 stale), then revoked" "201 409 204" "$c1 $c2 $c3"
+chk P3-PERM-18 $H "member invited, accepted, usable (409 stale), then revoked" "201 200 409 204" "$c1 $ca $c2 $c3"
 S=$(snap); send $TMPU "$A" "$MA"; chk P3-PERM-18 $H "revoked member send: 403" 403 "$CODE"
 chk P3-PERM-18 $H "revoked member send: no attempt row, no provider call, nothing else written" "0 ok" "$(attempts_n "$MA") $(unchanged "$S" any)"
 
