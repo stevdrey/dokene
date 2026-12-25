@@ -1,0 +1,56 @@
+# P4-REST-04 restore. 2026-12-24T15:16:00Z
+restore exit 0
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R1 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R2 0
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R3 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R4 2
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R1 0
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R2 0
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R3 1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R4 1
+ Container dokene-restore-backend-1 Created 
+ Container dokene-restore-backend-1 Starting 
+ Container dokene-restore-backend-1 Started 
+ Container dokene-restore-backend-1 Waiting 
+ Container dokene-restore-backend-1 Healthy 
+restore of 20261224T151524Z-51ce349 into dokene-restore passed; result in <checkout>/.restore/dokene-restore/restore-result.json
+## steps
+[{"name":"validate","result":"PASS","seconds":0},{"name":"create-target","result":"PASS","seconds":6},{"name":"pg-restore","result":"PASS","seconds":0},{"name":"compare","result":"PASS","seconds":1},{"name":"migrate","result":"PASS","seconds":3},{"name":"invariants","result":"PASS","seconds":1},{"name":"isolation","result":"PASS","seconds":1},{"name":"reconcile","result":"ITEMS","seconds":0},{"name":"backend","result":"PASS","seconds":21}]
+## restored project
+dokene-restore-backend-1	Up 5 seconds (healthy)	
+dokene-restore-oidc-bridge-1	Up 11 seconds (healthy)	
+dokene-restore-keycloak-1	Up 20 seconds (healthy)	8080/tcp, 8443/tcp, 9000/tcp
+dokene-restore-migrate-1	Exited (0) 22 seconds ago	
+dokene-restore-postgres-1	Up 32 seconds (healthy)	5432/tcp
+## switches of the restored backend
+DOKENE_FOLLOW_UP_SCHEDULER_ENABLED=false
+DOKENE_MESSAGING_OUTBOUND_ENABLED=false
+DOKENE_MESSAGING_RECOVERY_ENABLED=false
+2026-12-24T15:16:32.165Z Outbound messaging global switch enabled=false
+## reconcile
+reconcile exit 10
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R1 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R2 0
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R3 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 R4 2
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R1 0
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R2 0
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R3 1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad R4 1
+reconcile: items remain in dokene-restore; their ids are in <run folder>/reconcile/reconcile-ids.json
+ids per tenant and category: {"1abb3efd-4a6a-4612-99a2-9ad9b2e58296":{"R1":1,"R2":0,"R3":1,"R4":2},"69b860fd-4fa3-4237-b37e-3804ae41c6ad":{"R1":0,"R2":0,"R3":1,"R4":1}}
+## check
+check exit 0
+   1 no-context    1 rls-forced    1 row-counts    1 signing-key-function    1 signing-key-row    1 tenant-pair 
+## the doubles during the restore
+messaging request lines: 32 -> 32; AI: 21 -> 21
+restored database messages:
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296|APPROVED|f|2
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296|FAILED|f|1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296|READ|f|2
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296|SENDING|t|1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296|SENT|f|7
+69b860fd-4fa3-4237-b37e-3804ae41c6ad|APPROVED|f|1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad|FAILED|f|2
+69b860fd-4fa3-4237-b37e-3804ae41c6ad|SENDING|t|1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad|SENT|f|7

@@ -1,0 +1,89 @@
+# P4-INC-03, P4-INC-04, P4-RATE-11. 2026-12-24T14:23:44Z
+ Container dokene-cert-backend-1 Started 
+## start
+TA: 200 pending=24 due=24 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=UNKNOWN
+TB: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=UNKNOWN
+META_WHATSAPP | HEALTHY | 0 | SUCCESS | 
+double send calls: a=3 b=3
+
+## P4-INC-03 uncertain send of TA
+double send mode: hang at 2026-12-24T14:23:55Z
+TA send via a da38db5c-ceab-4cfa-8e01-e78450e28599: 201 SENDING  true 
+double send mode: accept at 2026-12-24T14:24:01Z
+TA list SENDING: 200 ids=[{"messageId":"da38db5c-ceab-4cfa-8e01-e78450e28599","outcomeUnknown":true,"providerMessageId":null}]
+TB list SENDING: 200 count=0
+message: status=SENDING unknown=true providerMessageId= attempts=[{"attemptNumber":1,"outcome":"OUTCOME_UNKNOWN","startedAt":"2026-12-24T14:23:55.989930Z"}]
+contact hold ends: 2026-12-25T14:23:55Z (attempt start 2026-12-24T14:23:55.989930Z plus 24h)
+double last line for that send: 2026-12-24T14:23:56.009922259Z #15 POST /100000000000001/messages kind=send token=A bytes=391 instance=a
+operator may not resolve: 403
+resolve da38db5c-ceab-4cfa-8e01-e78450e28599: 201 status=FAILED code= unknown=
+events: ["SUBMITTED","APPROVED","SEND_REQUESTED","SEND_ATTEMPT_STARTED","SEND_OUTCOME_UNKNOWN","SEND_FAILED"]
+new approved message bd364470-7209-4d58-b446-0d7e79d83bb4 to the same customer
+its send via a: 409 409 CONTACT_FREQUENCY_EXCEEDED  
+its send via b: 409 409 CONTACT_FREQUENCY_EXCEEDED  
+double send calls before/after: 4/3 -> 4/3
+other customer of TA is not held: (sent in P4-INC-04 recovery below)
+TA: 200 pending=24 due=24 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=DEGRADED
+TB: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=DEGRADED
+META_WHATSAPP | DEGRADED | 1 | OUTAGE | 
+
+## P4-INC-04 provider outage
+double send mode: error500 at 2026-12-24T14:24:06Z
+TB send via b ddea6711-3f7f-4782-ab68-1c22fa72e229: 201 SENDING  true 
+META_WHATSAPP | DEGRADED | 2 | OUTAGE | 
+TB send via a 817037bc-1758-4a61-b117-804c2815ebd8: 201 SENDING  true 
+META_WHATSAPP | UNAVAILABLE | 3 | OUTAGE | 14:24:36
+TA: 200 pending=22 due=22 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=UNAVAILABLE
+TB: 200 pending=4 due=4 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=UNAVAILABLE
+TB send via b a91ae57f-bedd-42fb-89bb-c693b42f3b5d (expected refusal): 503 503 PROVIDER_UNAVAILABLE  30
+TA send via a a2954fd0 (expected refusal): 503 503 PROVIDER_UNAVAILABLE  30
+refused messages: 200 APPROVED unknown= attempts=[] / 200 APPROVED unknown= attempts=[]
+double send calls: a=5 b=4
+double send mode: accept at 2026-12-24T14:24:07Z
+cool down left: 30s
+TB send via b a91ae57f-bedd-42fb-89bb-c693b42f3b5d carries the probe: 201 SENT   
+META_WHATSAPP | HEALTHY | 0 | SUCCESS | 
+TA: 200 pending=22 due=22 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=HEALTHY
+TB: 200 pending=4 due=4 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=HEALTHY
+TB send via a e01529cd-7ea9-4c61-819d-882ed9aeec19: 201 SENT   
+META_WHATSAPP | HEALTHY | 0 | SUCCESS | 
+TA: 200 pending=22 due=22 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=HEALTHY
+TB: 200 pending=4 due=4 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=HEALTHY
+double send calls: a=6 b=5
+phones (probe) calls: a=4 b=1
+## settle the two uncertain sends of TB
+TB list SENDING: [{"messageId":"817037bc-1758-4a61-b117-804c2815ebd8","outcomeUnknown":true,"providerMessageId":null},{"messageId":"ddea6711-3f7f-4782-ab68-1c22fa72e229","outcomeUnknown":true,"providerMessageId":null}]
+resolve ddea6711-3f7f-4782-ab68-1c22fa72e229: 201 status=FAILED code= unknown=
+resolve 817037bc-1758-4a61-b117-804c2815ebd8: 201 status=FAILED code= unknown=
+
+## P4-RATE-11 throttling answer pauses TA only
+double send mode: rate429 at 2026-12-24T14:25:25Z
+TA send via a a2954fd0: 201 APPROVED   
+that message: 200 APPROVED unknown= attempts=["FAILED_TRANSIENT"]
+double send mode: accept at 2026-12-24T14:25:26Z
+TA: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=DEGRADED
+TB: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=DEGRADED
+META_WHATSAPP | DEGRADED | 0 | THROTTLED | 
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | 14:26:26
+TA send via b a144ad36 while paused: 429 429 RATE_LIMITED  60
+TB send via a 6393cfe1-da74-4cc9-b4df-bfa5f05ba115: 201 SENT   
+TA: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=DEGRADED
+TB: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=DEGRADED
+## log lines
+backend: 2026-12-24T14:23:55.952Z Provider health changed; provider=META_WHATSAPP, from=HEALTHY, to=UNKNOWN, event=STALE
+backend: 2026-12-24T14:23:55.964Z Provider health changed; provider=META_WHATSAPP, from=UNKNOWN, to=HEALTHY, event=PROBE_PASSED
+backend: 2026-12-24T14:24:01.110Z Provider health changed; provider=META_WHATSAPP, from=HEALTHY, to=DEGRADED, event=SIGNAL_OUTAGE
+backend: 2026-12-24T14:24:01.782Z Unknown send outcome resolved; messageId=da38db5c-ceab-4cfa-8e01-e78450e28599, tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, statusFrom=SENDING, statusTo=FAILED
+backend: 2026-12-24T14:24:06.801Z Provider health changed; provider=META_WHATSAPP, from=DEGRADED, to=UNAVAILABLE, event=SIGNAL_OUTAGE
+backend: 2026-12-24T14:25:26.067Z Provider health changed; provider=META_WHATSAPP, from=HEALTHY, to=DEGRADED, event=SIGNAL_THROTTLED
+backend-b: 2026-12-24T14:24:39.836Z Provider health changed; provider=META_WHATSAPP, from=UNAVAILABLE, to=DEGRADED, event=PROBE_PASSED
+backend-b: 2026-12-24T14:24:39.866Z Provider health changed; provider=META_WHATSAPP, from=DEGRADED, to=HEALTHY, event=SIGNAL_SUCCESS
+backend-b: 2026-12-24T14:24:40.657Z Unknown send outcome resolved; messageId=ddea6711-3f7f-4782-ab68-1c22fa72e229, tenantId=69b860fd-4fa3-4237-b37e-3804ae41c6ad, statusFrom=SENDING, statusTo=FAILED
+backend-b: 2026-12-24T14:24:40.795Z Unknown send outcome resolved; messageId=817037bc-1758-4a61-b117-804c2815ebd8, tenantId=69b860fd-4fa3-4237-b37e-3804ae41c6ad, statusFrom=SENDING, statusTo=FAILED
+backend-b: 2026-12-24T14:25:26.574Z Admission denied; kind=SEND, reason=TENANT_PAUSED, cause=none, suppressed=0
+## messages
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | APPROVED | f | 4
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | FAILED | f | 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | SENT | f | 4
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | FAILED | f | 2
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | SENT | f | 5
