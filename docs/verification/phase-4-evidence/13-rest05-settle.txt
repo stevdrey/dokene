@@ -1,0 +1,32 @@
+# P4-REST-05 settle the reconcile items. 2026-12-24T15:17:07Z
+note: the restored project publishes no host port, so the items are settled on the source stack, which holds the same ids
+## 1. backend up with the scheduler and sending off
+instance a (backend, http://localhost:8080): healthy scheduler=false interval=15s outbound=false send-rate=4
+instance b (backend-b, http://localhost:8082): healthy scheduler=false interval=15s outbound=false send-rate=4
+## R1 claimed work
+ba24340e-788c-4dac-8b6e-7b64d39e70b5: CLAIMED | cert-a | 1 (left as the table says; its lease ran out while the scheduler was off, and the first tick after the scheduler came back took it over: claimed=0 in step 2)
+## R2 work with an unknown outcome: none
+## R3 messages being sent: provider record checked in the double's log (no accepted id), then resolved as failed
+resolutions 3e12df63-347f-4017-9b60-f4e78843b5f2: 201 status=FAILED
+resolutions 1f227692-ac72-47bf-a1df-868df0e1fbfd: 201 status=FAILED
+## R4 open messages: none was accepted by the provider; cancelled as unwanted after the restore
+cancellations a2954fd0-c479-4224-9b4f-f2bde56b9924: 201 status=CANCELLED
+cancellations bd364470-7209-4d58-b446-0d7e79d83bb4: 201 status=CANCELLED
+cancellations 1b81b189-4fa0-4b8f-b948-150ec9b5b87f: 201 status=CANCELLED
+## source after settling
+open messages left: 0
+## 2. scheduler on, one tick watched
+instance a (backend, http://localhost:8080): healthy scheduler=true interval=15s outbound=false send-rate=4
+instance b (backend-b, http://localhost:8082): healthy scheduler=true interval=15s outbound=false send-rate=4
+tick recorded: 15:17:44 RAN; TA 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=DEGRADED
+## 3. sending on last
+instance a (backend, http://localhost:8080): healthy scheduler=true interval=15s outbound=true send-rate=4
+instance b (backend-b, http://localhost:8082): healthy scheduler=true interval=15s outbound=true send-rate=4
+double send calls across the three flips: 13/9 -> 13/9
+first send after, TB via b: 201 SENT   
+TA via a: 201 SENT   
+health: HEALTHY
+## teardown of the restore project
+ Network dokene-restore_default Removed 
+removed the project dokene-restore and its restore state
+       0

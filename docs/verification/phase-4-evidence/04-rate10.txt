@@ -1,0 +1,46 @@
+# P4-RATE-10. send rate 4 per tenant per minute. 2026-12-24T12:57:06Z
+TA approved messages: 8, TB: 2
+## TA sends, alternating instances, start 2026-12-24T12:57:10Z
+TA #1 via a 1a383e2e-79f2-4f78-a65e-86a0ceb9afd9: 201 SENT   
+TA #2 via b 91627985-ed12-486e-9334-7639efac4878: 201 SENT   
+TA #3 via a 489ad3a0-8b12-4bc7-aad1-45203aaebd48: 201 SENT   
+TA #4 via b 1df5c46d-97ea-49f3-8b62-0164d6ff1ff3: 201 SENT   
+TA #5 via a da38db5c-ceab-4cfa-8e01-e78450e28599: 429 429 RATE_LIMITED  60
+TA #6 via b a2954fd0-c479-4224-9b4f-f2bde56b9924: 429 429 RATE_LIMITED  60
+TA #7 via a a144ad36-552c-428b-afd4-b1b5fefce01a: 429 429 RATE_LIMITED  59
+TA #8 via b 88565927-c2a1-4577-880e-57888bf530d7: 429 429 RATE_LIMITED  59
+## TB sends right after, 2026-12-24T12:57:11Z
+TB via b 62ae1ce5-a8ce-47ff-bb8c-004ad083a45c: 201 SENT   
+TB via a b44b109b-2bce-4934-9a9b-7fc62b82f373: 201 SENT   
+end 2026-12-24T12:57:12Z
+## double send calls by token and instance
+token=A instance=a: 2
+token=A instance=b: 2
+token=B instance=a: 1
+token=B instance=b: 1
+token=other instance=a: 0
+token=other instance=b: 0
+token=none instance=a: 0
+token=none instance=b: 0
+messaging kind=send instance=a: 3
+messaging kind=send instance=b: 3
+messaging kind=templates instance=a: 3
+messaging kind=templates instance=b: 1
+messaging kind=phones instance=a: 3
+messaging kind=phones instance=b: 0
+## messages
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | APPROVED | f | 4
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | SENT | f | 4
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | SENT | f | 2
+## attempts by tenant and outcome
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | ACCEPTED | 4
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | ACCEPTED | 2
+## admissions
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | SEND | 4
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | SEND | 2
+## admission denial log lines
+backend: 2026-12-24T12:57:11.302Z Admission denied; kind=SEND, reason=TENANT_MINUTE, cause=none, suppressed=0
+backend-b: 2026-12-24T12:57:11.500Z Admission denied; kind=SEND, reason=TENANT_MINUTE, cause=none, suppressed=0
+## summaries
+TA via a: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=HEALTHY
+TB via b: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=HEALTHY

@@ -1,0 +1,38 @@
+# S1: scheduler off, outbound off. 2026-12-24T12:53:23Z candidate 51ce3492
+ready
+instance a (backend, http://localhost:8080): healthy scheduler=false interval=15s outbound=false send-rate=30
+instance b (backend-b, http://localhost:8082): healthy scheduler=false interval=15s outbound=false send-rate=30
+database: localhost:5433
+kc user certout present
+kc user certadmin-a present
+login a testuser ok
+login a testoperator ok
+login a testviewer ok
+login a certout ok
+login a certadmin-a ok
+login b testuser ok
+login b testoperator ok
+login b testviewer ok
+login b certowner-b ok
+login b certoperator-b ok
+login b certout ok
+login a certowner-b ok
+login a certoperator-b ok
+## baseline summary
+testuser TA via a: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+testuser TA via b: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+testoperator TA via a: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+testoperator TA via b: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+testviewer TA via a: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+testviewer TA via b: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+TB owner via a: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+TB owner via b: 200 {"backlog":{"availability":"AVAILABLE","pending":{"count":0,"capped":false},"due":{"count":0,"capped":false},"claimed":{"count":0,"capped":false},"expiredClaims":{"count":0,"capped":false},"retry":{"count":0,"capped":false},"exhausted":{"count":0,"capped":false},"oldestDueAgeSeconds":null},"lastRun":{"availability":"AVAILABLE","state":"DISABLED"},"providerHealth":{"availability":"AVAILABLE","provider":"META_WHATSAPP","state":"UNKNOWN","stateChangedAt":"2026-12-24T12:50:32Z"}}
+## P4-DASH-10
+OUT -> TA via a: 403 
+OUT -> TA via b: 403 
+OUT no tenant header via a: 403 
+TB owner -> TA via a: 403 
+TB owner -> TA via b: 403 
+TB operator -> TA via a: 403 
+TB operator -> TA via b: 403 
+TA owner -> TB via a: 403 

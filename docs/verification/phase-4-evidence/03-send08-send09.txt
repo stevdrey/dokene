@@ -1,0 +1,68 @@
+# S2: flip. 2026-12-24T12:54:09Z
+ Container dokene-cert-backend-1 Started 
+instance a (backend, http://localhost:8080): healthy scheduler=true interval=15s outbound=true send-rate=4
+instance b (backend-b, http://localhost:8082): healthy scheduler=true interval=15s outbound=true send-rate=4
+database: localhost:5433
+flip done 2026-12-24T12:54:23Z
+backend: Outbound messaging global switch enabled=true
+backend: Follow-up scheduler enabled; workerId=cert-a, generation=true, processing=true, tenantsPerTick=50, workBatchSize=10
+backend-b: Outbound messaging global switch enabled=true
+backend-b: Follow-up scheduler enabled; workerId=cert-b, generation=true, processing=true, tenantsPerTick=50, workBatchSize=10
+## double right after the flip (P4-SEND-09)
+messaging kind=send instance=a: 0
+messaging kind=send instance=b: 0
+messaging kind=templates instance=a: 3
+messaging kind=templates instance=b: 1
+messaging kind=phones instance=a: 2
+messaging kind=phones instance=b: 0
+fed 32 due customers; working ticks cert-a=10 cert-b=10 at 2026-12-24T12:56:49Z
+## double after the ticks (P4-SEND-08, P4-SEND-09)
+messaging kind=send instance=a: 0
+messaging kind=send instance=b: 0
+messaging kind=templates instance=a: 3
+messaging kind=templates instance=b: 1
+messaging kind=phones instance=a: 2
+messaging kind=phones instance=b: 0
+## messages
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | APPROVED | f | 3
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | APPROVED | f | 2
+## attempts
+0
+## work items by tenant, state and worker
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 10
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 9
+## duplicates: candidates per (tenant, customer, due_date) above one
+0
+## scheduler_runs
+FOLLOW_UP | RAN | 2026-12-24 12:56:46.218521+00 | 2026-12-24 12:56:46.218521+00 | f
+## summaries
+TA via a: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=UNKNOWN
+TA via b: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=UNKNOWN
+TB via a: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=UNKNOWN
+TB via b: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=UNKNOWN
+
+## working tick lines of instance A
+2026-12-24T12:54:30.645Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:54:45.686Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:00.756Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:15.814Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:30.885Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:45.946Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:01.028Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:16.086Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:31.160Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:46.218Z Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+
+## working tick lines of instance B
+2026-12-24T12:54:30.621Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=9, itemsEnqueued=9, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:54:45.674Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:00.751Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:15.811Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=4, itemsEnqueued=4, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:30.881Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:55:45.949Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:01.025Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=4, itemsEnqueued=4, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:16.084Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=1, itemsCompleted=1, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:31.157Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:46.214Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=4, itemsEnqueued=4, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
