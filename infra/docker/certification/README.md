@@ -24,8 +24,8 @@ and ends with `ready`. It needs bash 4 or newer, Docker with Compose 2.24 or new
 
 | Case | Exit code |
 | --- | --- |
-| One of the host ports `5432`, `5173`, `8080`, `8081`, `8082` is in use (the message names it) | `2` |
-| A `CERT_` value is not accepted | `2` |
+| One of the host ports is in use: the database host port (`5432` unless you set it), `5173`, `8080`, `8081` or `8082` (the message names it) | `2` |
+| A `CERT_` value or `DOKENE_CERT_DB_PORT` is not accepted (the message names the variable) | `2` |
 | The project already has a database volume, or a state folder is left from an earlier run | `4` |
 | Another `up`, `switches` or `down` of the project is running | `1` |
 
@@ -41,7 +41,8 @@ containers so you can look. Docker does not restart a backend that failed or was
 | B | `backend-b` | `http://localhost:8082` | `cert-b` |
 
 Every published port binds to `127.0.0.1`. Keycloak is on `http://localhost:8081`, the frontend on
-`http://localhost:5173` (it talks to instance A), PostgreSQL on `localhost:5432` with database `dokene_cert`.
+`http://localhost:5173` (it talks to instance A), PostgreSQL on `localhost:5432` with database `dokene_cert`, unless
+you [moved the database host port](#database-host-port).
 
 The two backends are two processes that share one loopback and one `oidc-bridge` container. This is not two hosts:
 if the bridge dies, both lose Keycloak together. Evidence that needs two network identities cannot come from here.
@@ -50,8 +51,32 @@ if the bridge dies, both lose Keycloak together. Evidence that needs two network
 ./scripts/certification-stack.sh status
 ```
 
-`status` prints `ready` or `not ready`, the health of each instance, and the switches each running container really
-has. A stack is ready when both backends are healthy, the seed wrote the `ids` file and the provider check passes.
+`status` prints `ready` or `not ready`, the health of each instance, the switches each running container really
+has, and a `database: localhost:<port>` line with the host port PostgreSQL is published on. A stack is ready when
+both backends are healthy, the seed wrote the `ids` file and the provider check passes.
+
+### Database host port
+
+When another program already listens on `5432` (a PostgreSQL of your own, for example), give `up` another port:
+
+```sh
+DOKENE_CERT_DB_PORT=5433 ./scripts/certification-stack.sh up
+```
+
+The value must be a whole number from `1024` to `65535` and none of `5173`, `8080`, `8081`, `8082`. Only `up` reads
+the variable. It saves the port in `stack.env` as `DOKENE_DB_HOST_PORT`, and every later command uses the saved
+value, so you do not set it again and a later `switches` does not move the database. A `DOKENE_DB_HOST_PORT` in your
+shell or `.env` is ignored. Nothing changes inside the stack: both backends and the `migrate` job still reach the
+database at `postgres:5432`. The other four host ports cannot be moved, because the Keycloak client, the public
+origin of each instance and the frontend are tied to them.
+
+To reach the database from the host, read the port and the password from the state folder:
+
+```sh
+state=.certification/dokene-cert
+PGPASSWORD="$(sed -n 's/^DOKENE_DB_BOOTSTRAP_PASSWORD=//p' "$state/stack.env")" \
+    psql -h localhost -p "$(sed -n 's/^DOKENE_DB_HOST_PORT=//p' "$state/stack.env")" -U dokene_admin dokene_cert
+```
 
 ## Tenants and users
 
@@ -189,8 +214,8 @@ refuses a project name that does not end in `-cert`, and a volume that does not 
 When a project has containers but neither that labelled volume nor a state folder in this checkout, nothing shows
 that this script made them, so `down` removes nothing and exits `2`.
 
-Another project name: set `DOKENE_CERT_PROJECT` (it must match `^[a-z0-9][a-z0-9_-]*-cert$`). The host ports stay
-the same, so two certification stacks cannot run side by side.
+Another project name: set `DOKENE_CERT_PROJECT` (it must match `^[a-z0-9][a-z0-9_-]*-cert$`). The four fixed host ports
+stay the same, so two certification stacks cannot run side by side.
 
 Use one checkout at a time. The project name and the `:cert` image tags belong to the Docker daemon, not to a
 checkout, and the lock lives in each checkout's own `.certification/` folder. Two checkouts that run `up` together
