@@ -90,7 +90,13 @@ In Prometheus a meter's dots become underscores, with the unit and `_total` for 
 | `DokeneMetricsReadFailing` | [Backlog growth](backlog-growth.md), with the database as the suspect. The gauges are unknown, not zero |
 | `DokeneProviderUnhealthy`, `DokeneProviderHealthUnknown` | [Provider outage](provider-outage.md). `UNKNOWN` is normal while nobody sends |
 
-The age limits come from `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` and `DOKENE_OPERATIONS_METRICS_OLDEST_DUE_AGE_LIMIT`. Change the setting, not the rule. Do not set `management.metrics.tags` or `management.metrics.enable`: startup fails with them while the scrape is on.
+The age limits come from `DOKENE_OPERATIONS_LAST_RUN_STALE_AFTER` and `DOKENE_OPERATIONS_METRICS_OLDEST_DUE_AGE_LIMIT`. Change the setting, not the rule. After changing a rule, run its tests from the repository root (Docker, no network):
+
+```bash
+docker run --rm --network none --entrypoint promtool --security-opt label=disable -v "$PWD/infra/monitoring:/rules:ro" prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c test rules /rules/tests/dokene-alerts-test.yml
+```
+
+Do not set `management.metrics.tags` or `management.metrics.enable`: startup fails with them while the scrape is on.
 
 ## Changing a deployment setting
 

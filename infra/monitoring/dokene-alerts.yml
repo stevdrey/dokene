@@ -2,6 +2,8 @@
 # ABOUTME: backend's own dokene.operations settings through dokene_operations_alert_threshold_seconds, not repeated here.
 #
 # Load with `rule_files` and name the scrape job `dokene`. Scrape setup: docs/runbooks/README.md, "Meters and alerts".
+# The two age rules compare each instance with its own limit, since instances may be configured differently.
+# Tests: infra/monitoring/tests/dokene-alerts-test.yml.
 # A gauge that could not be read is NaN. Every comparison with NaN is false, so "unknown" has rules of its own.
 groups:
   - name: dokene-operations
@@ -22,9 +24,10 @@ groups:
       # until an instance that runs it has been up long enough for its first run (dokene.followup.scheduler.run.expected).
       - alert: DokeneSchedulerStale
         expr: >-
-          max by (job) (dokene_followup_scheduler_last_ran_age_seconds)
-          > on (job) max by (job) (dokene_operations_alert_threshold_seconds{signal="LAST_RAN_AGE"})
-          and on (job) max by (job) (dokene_followup_scheduler_run_expected) == 1
+          max by (job) (
+          dokene_followup_scheduler_last_ran_age_seconds
+          > on (job, instance) dokene_operations_alert_threshold_seconds{signal="LAST_RAN_AGE"}
+          and on (job, instance) dokene_followup_scheduler_run_expected == 1)
         for: 2m
         labels:
           severity: warning
@@ -46,9 +49,10 @@ groups:
       # dokene.operations.metrics.oldest-due-age-limit. Silent where processing is off: nothing drains there.
       - alert: DokeneOldestDueWorkTooOld
         expr: >-
-          max by (job) (dokene_followup_backlog_oldest_due_age_seconds)
-          > on (job) max by (job) (dokene_operations_alert_threshold_seconds{signal="OLDEST_DUE_AGE"})
-          and on (job) max by (job) (dokene_followup_scheduler_active{stage="PROCESSING"}) == 1
+          max by (job) (
+          dokene_followup_backlog_oldest_due_age_seconds
+          > on (job, instance) dokene_operations_alert_threshold_seconds{signal="OLDEST_DUE_AGE"}
+          and on (job, instance) dokene_followup_scheduler_active{stage="PROCESSING"} == 1)
         for: 5m
         labels:
           severity: warning
