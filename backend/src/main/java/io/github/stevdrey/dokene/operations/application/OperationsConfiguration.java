@@ -39,6 +39,12 @@ class OperationsConfiguration {
     }
 
     @Bean
+    OperationsAlertGauges operationsAlertGauges(OperationsProperties properties,
+            FollowUpSchedulerProperties scheduler) {
+        return new OperationsAlertGauges(properties, scheduler);
+    }
+
+    @Bean
     OperationsSettingsValidator operationsSettingsValidator(OperationsProperties operations,
             FollowUpSchedulerProperties scheduler,
             @Value("${dokene.datasource.statement-timeout:25s}") Duration datasourceStatementTimeout) {

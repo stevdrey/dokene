@@ -1,0 +1,344 @@
+# ABOUTME: promtool unit tests of the operations alert rules (issue 547, ADR 0044): timing, several instances, and the
+# ABOUTME: cases where a rule must stay silent. MetricsExportSystemTest checks the meter names against a real scrape.
+#
+# Command: docs/runbooks/README.md, "Meters and alerts".
+rule_files: [../dokene-alerts.yml]
+evaluation_interval: 30s
+tests:
+  - name: a healthy scrape stays silent
+    interval: 1m
+    input_series:
+      - series: 'up{job="dokene",instance="a"}'
+        values: '1x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DokeneMetricsMissing
+        exp_alerts: []
+
+  - name: an instance that is up without the meters fires alone
+    interval: 1m
+    input_series:
+      - series: 'up{job="dokene",instance="a"}'
+        values: '1x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'up{job="dokene",instance="b"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DokeneMetricsMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene, instance: b}
+            exp_annotations:
+              summary: The Dokene meters cannot be scraped or are missing from the scrape, so no other Dokene alert can fire.
+              runbook: docs/runbooks/README.md
+
+  - name: a failed scrape fires
+    interval: 1m
+    input_series:
+      - series: 'up{job="dokene",instance="b"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DokeneMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene, instance: b}
+            exp_annotations:
+              summary: The Dokene meters cannot be scraped or are missing from the scrape, so no other Dokene alert can fire.
+              runbook: docs/runbooks/README.md
+
+  - name: no target at all fires
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DokeneMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene}
+            exp_annotations:
+              summary: The Dokene meters cannot be scraped or are missing from the scrape, so no other Dokene alert can fire.
+              runbook: docs/runbooks/README.md
+
+  - name: a scheduler switched on after a day off stays silent until its first run
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: '86400x10 5x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '900x30'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '0x12 1x18'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+
+  - name: a scheduler that never ran fires only once a run is expected
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '0x32 1x28'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: DokeneSchedulerRunUnknown
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: DokeneSchedulerRunUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene}
+            exp_annotations:
+              summary: The follow-up scheduler is on but has never recorded a run, or its run record cannot be read.
+              runbook: docs/runbooks/backlog-growth.md
+
+  - name: a higher limit on an inactive instance hides nothing
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: '600x20'
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="b"}'
+        values: '600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="LAST_RAN_AGE"}'
+        values: '86400x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="b"}'
+        values: '0x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="a"}'
+        values: '7200x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="b"}'
+        values: '7200x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="OLDEST_DUE_AGE"}'
+        values: '604800x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="a",stage="PROCESSING"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="b",stage="PROCESSING"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DokeneSchedulerStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene}
+            exp_annotations:
+              summary: The follow-up scheduler is on but has not run for longer than last-run-stale-after.
+              runbook: docs/runbooks/backlog-growth.md
+      - eval_time: 4m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene}
+            exp_annotations:
+              summary: Follow-up work has been due for longer than oldest-due-age-limit.
+              runbook: docs/runbooks/backlog-growth.md
+
+  - name: a lower limit on an inactive instance does not fire
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: '600x20'
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="b"}'
+        values: '600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '86400x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="b"}'
+        values: '0x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="a"}'
+        values: '7200x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="b"}'
+        values: '7200x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="OLDEST_DUE_AGE"}'
+        values: '604800x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="a",stage="PROCESSING"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="b",stage="PROCESSING"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+
+  - name: equal limits fire once for the job
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: '600x20'
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="b"}'
+        values: '600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="b"}'
+        values: '1x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="a"}'
+        values: '7200x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="b"}'
+        values: '7200x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="a",stage="PROCESSING"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="b",stage="PROCESSING"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DokeneSchedulerStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene}
+            exp_annotations:
+              summary: The follow-up scheduler is on but has not run for longer than last-run-stale-after.
+              runbook: docs/runbooks/backlog-growth.md
+      - eval_time: 4m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene}
+            exp_annotations:
+              summary: Follow-up work has been due for longer than oldest-due-age-limit.
+              runbook: docs/runbooks/backlog-growth.md
+
+  - name: an age equal to the limit does not fire
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: '300x20'
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="b"}'
+        values: '300x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="b"}'
+        values: '1x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="a"}'
+        values: '3600x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="b"}'
+        values: '3600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="a",stage="PROCESSING"}'
+        values: '1x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="b",stage="PROCESSING"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+
+  - name: nothing fires where every instance is off
+    interval: 1m
+    input_series:
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="a"}'
+        values: '600x20'
+      - series: 'dokene_followup_scheduler_last_ran_age_seconds{job="dokene",instance="b"}'
+        values: '600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="LAST_RAN_AGE"}'
+        values: '300x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="LAST_RAN_AGE"}'
+        values: '86400x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="a"}'
+        values: '0x20'
+      - series: 'dokene_followup_scheduler_run_expected{job="dokene",instance="b"}'
+        values: '0x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="a"}'
+        values: '7200x20'
+      - series: 'dokene_followup_backlog_oldest_due_age_seconds{job="dokene",instance="b"}'
+        values: '7200x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="a",signal="OLDEST_DUE_AGE"}'
+        values: '3600x20'
+      - series: 'dokene_operations_alert_threshold_seconds{job="dokene",instance="b",signal="OLDEST_DUE_AGE"}'
+        values: '604800x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="a",stage="PROCESSING"}'
+        values: '0x20'
+      - series: 'dokene_followup_scheduler_active{job="dokene",instance="b",stage="PROCESSING"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DokeneSchedulerStale
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneOldestDueWorkTooOld
+        exp_alerts: []
+
+  - name: an outage that moves between the two unhealthy states keeps one timer
+    interval: 1m
+    input_series:
+      - series: 'dokene_messaging_provider_health_state{job="dokene",instance="a",provider="META_WHATSAPP",state="DEGRADED"}'
+        values: '1 1 0 0 1 1 0 0 1 1 0 0 0 0'
+      - series: 'dokene_messaging_provider_health_state{job="dokene",instance="a",provider="META_WHATSAPP",state="UNAVAILABLE"}'
+        values: '0 0 1 1 0 0 1 1 0 0 1 1 0 0'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DokeneProviderUnhealthy
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DokeneProviderUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dokene, provider: META_WHATSAPP}
+            exp_annotations:
+              summary: Provider META_WHATSAPP is DEGRADED or UNAVAILABLE.
+              runbook: docs/runbooks/provider-outage.md
+      - eval_time: 13m
+        alertname: DokeneProviderUnhealthy
+        exp_alerts: []
