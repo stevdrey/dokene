@@ -70,6 +70,7 @@ case "$*" in
     *" config --format json") cat "$STUB_FIXTURES/model.json"; exit 0 ;;
     *" ps -a -q backend") [ -n "${STUB_NO_CONTAINERS:-}" ] || printf 'cid-a\n'; exit 0 ;;
     *" ps -a -q backend-b") [ -n "${STUB_NO_CONTAINERS:-}" ] || printf 'cid-b\n'; exit 0 ;;
+    *" ps -a -q postgres") [ -z "${STUB_POSTGRES:-}" ] || printf 'cid-pg\n'; exit 0 ;;
     "ps -a -q --filter label=com.docker.compose.project="*)
         [ -n "${STUB_PROJECT_CONTAINERS:-}" ] && printf '%s\n' "$STUB_PROJECT_CONTAINERS"
         exit 0 ;;
@@ -171,6 +172,15 @@ done
 run bad-switch-saved CERT_SCHEDULER=maybe -- switches
 assert "switches refuses a bad value with exit 2" code_is 2
 
+# The database host port (AC-18): a whole number from 1024 to 65535 that is none of the four fixed ports.
+for bad in 80 1023 65536 70000 abc 5433x 05433 -5433 5173 8080 8081 8082 ""; do
+    run bad-db-port "DOKENE_CERT_DB_PORT=$bad" -- up
+    assert "up refuses DOKENE_CERT_DB_PORT='$bad' with exit 2" code_is 2
+    assert "the refusal of DOKENE_CERT_DB_PORT='$bad' names the variable" grep -q 'DOKENE_CERT_DB_PORT' "$ERR"
+    assert "up with DOKENE_CERT_DB_PORT='$bad' writes no state" absent "$UNIT_STATE"
+    assert "up with DOKENE_CERT_DB_PORT='$bad' starts nothing" no_docker_call '(^| )(up|build|run)( |$)'
+done
+
 mkdir -p "$STATE_ROOT" && mkdir "$UNIT_LOCK"
 for command in up down switches; do
     run locked -- "$command"
@@ -220,6 +230,26 @@ if [ -n "$BUSY" ]; then
     assert "up with a busy port leaves no lock" absent "$UNIT_LOCK"
 else
     skip "busy port case: no port is busy and python3 is not here to take one"
+fi
+[ -n "$LISTENER_PID" ] && { kill "$LISTENER_PID" 2>/dev/null; wait "$LISTENER_PID" 2>/dev/null; LISTENER_PID=""; }
+
+# A busy database port that was set (AC-6, AC-18): it is probed first, so the refusal names it whatever else is busy.
+if ! port_busy 5433 && command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import socket, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 5433)); s.listen(8); time.sleep(120)' &
+    LISTENER_PID=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do port_busy 5433 && break; sleep 0.3; done
+fi
+if port_busy 5433; then
+    run busy-db-port DOKENE_CERT_DB_PORT=5433 -- up
+    assert "up refuses a busy database host port with exit 2" code_is 2
+    assert "the refusal names port 5433" grep -q 'host port 5433 ' "$ERR"
+    assert "up with a busy database port writes no state" absent "$UNIT_STATE"
+    assert "up with a busy database port starts nothing" no_docker_call '(^| )(up|build|run)( |$)'
+else
+    skip "busy database port case: 5433 is free and python3 is not here to take it"
 fi
 [ -n "$LISTENER_PID" ] && { kill "$LISTENER_PID" 2>/dev/null; wait "$LISTENER_PID" 2>/dev/null; LISTENER_PID=""; }
 
@@ -277,13 +307,47 @@ for bad in 4m 240s 9999m 0s; do
 done
 CERT_SCHEDULER_INTERVAL=20s cs_read_switches
 
+# The database host port (AC-18): `up` reads it, the env file keeps it, and later commands use the saved value.
+assert "the env file publishes the database on 5432 when no port was set" grep -qxF 'DOKENE_DB_HOST_PORT=5432' "$S/stack.env"
+assert "saving the switches keeps the database host port" test "$(grep -c '^DOKENE_DB_HOST_PORT=' "$S/stack.env")" = 1
+( unset DOKENE_CERT_DB_PORT; export DOKENE_DB_HOST_PORT=6000; cs_read_db_port && [ "$CS_DB_PORT" = 5432 ] )
+assert "the port is 5432 when the variable is not set, whatever DOKENE_DB_HOST_PORT the caller has" test $? -eq 0
+for good in 1024 5433 65535; do
+    ( DOKENE_CERT_DB_PORT="$good" cs_read_db_port && [ "$CS_DB_PORT" = "$good" ] )
+    assert "a database host port of $good is accepted" test $? -eq 0
+done
+S3="$WORK/state3"
+DOKENE_CERT_DB_PORT=5433 cs_read_db_port
+assert "the port list starts with the database host port" test "$(cs_host_ports)" = '5433 5173 8080 8081 8082'
+cs_generate_state "$S3"
+assert "the env file holds the database host port that was set" grep -qxF 'DOKENE_DB_HOST_PORT=5433' "$S3/stack.env"
+( export DOKENE_CERT_DB_PORT=7000 DOKENE_DB_HOST_PORT=6000; [ "$(cs_saved_db_port "$S3")" = 5433 ] )
+assert "the saved port wins over the caller's variables" test $? -eq 0
+grep -v '^DOKENE_DB_HOST_PORT=' "$S3/stack.env" > "$WORK/old.env"; mkdir -p "$WORK/old" && mv "$WORK/old.env" "$WORK/old/stack.env"
+assert "a state folder from before the port could be set means 5432" test "$(cs_saved_db_port "$WORK/old")" = 5432
+unset DOKENE_CERT_DB_PORT; cs_read_db_port
+assert "the port list is the five default ports when no port was set" test "$(cs_host_ports)" = '5432 5173 8080 8081 8082'
+
 # switches whose backends do not come back: the saved values return to the earlier ones and both backends stop, so
 # the two instances never run with different switches. The stub has no container to inspect, so the wait fails.
+DOKENE_CERT_DB_PORT=5433 cs_read_db_port
 cs_generate_state "$UNIT_STATE"
-run failed-switches CERT_SCHEDULER=true DOKENE_CERT_WAIT_TIMEOUT=1 -- switches
+unset DOKENE_CERT_DB_PORT; cs_read_db_port
+run failed-switches CERT_SCHEDULER=true DOKENE_CERT_WAIT_TIMEOUT=1 DOKENE_CERT_DB_PORT=7000 -- switches
 assert "switches whose backends do not become healthy exits 1" code_is 1
 assert "the earlier switches are saved again" grep -qxF 'CERT_SCHEDULER=false' "$UNIT_STATE/stack.env"
 assert "both backends are stopped after failed switches" grep -qE ' stop( -t [0-9]+)? backend backend-b$' "$STUB_LOG"
+assert "switches leaves the saved database host port alone" grep -qxF 'DOKENE_DB_HOST_PORT=5433' "$UNIT_STATE/stack.env"
+# status prints the port PostgreSQL is really published on, or the saved one while there is no such container.
+run status-saved-port DOKENE_CERT_DB_PORT=7000 DOKENE_DB_HOST_PORT=6000 -- status
+assert "status prints the saved database host port" grep -qxF 'database: localhost:5433' "$OUT"
+printf '[{"NetworkSettings": {"Ports": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5544"}]}}}]\n' > "$STUB_FIXTURES/inspect-cid-pg.json"
+run status-published-port STUB_POSTGRES=1 -- status
+assert "status prints the port the running database is published on" grep -qxF 'database: localhost:5544' "$OUT"
+printf '[{"NetworkSettings": {"Ports": {}}}]\n' > "$STUB_FIXTURES/inspect-cid-pg.json"
+run status-stopped-port STUB_POSTGRES=1 -- status
+assert "status prints the saved port when the database container publishes nothing" grep -qxF 'database: localhost:5433' "$OUT"
+rm -f -- "$STUB_FIXTURES/inspect-cid-pg.json"
 rm -rf -- "$UNIT_STATE"
 
 # ------------------------------------------------------------------------------
@@ -408,7 +472,7 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     MODEL="$WORK/model.rendered.json"
     (
         export DOKENE_AI_OPENAI_BASE_URL=https://api.openai.com/v1 DOKENE_AI_OPENAI_API_KEY=sk-leak SERVER_PORT=9999
-        export DOKENE_INTEGRATION_SECRETS_SOURCE=vault CERT_OUTBOUND=true
+        export DOKENE_INTEGRATION_SECRETS_SOURCE=vault CERT_OUTBOUND=true DOKENE_DB_HOST_PORT=6000 DOKENE_CERT_DB_PORT=7000
         cs_compose config --format json
     ) > "$MODEL" 2> "$WORK/model.err"
     assert "the three files render as one model" test -s "$MODEL"
@@ -445,6 +509,14 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     assert "instance B's health check probes 8082" q '.services["backend-b"].healthcheck.test | tostring | contains("127.0.0.1/8082")'
     assert "every published port binds to 127.0.0.1" q '[.services[].ports // [] | .[] | .host_ip] | length > 0 and all(. == "127.0.0.1")'
     assert "the bridge publishes 8080 and 8082" q '[.services["oidc-bridge"].ports[].published] | sort == ["8080", "8082"]'
+    assert "PostgreSQL is published on 127.0.0.1:5432 when no port was set, whatever the caller's shell holds" \
+        q '.services.postgres.ports == [.services.postgres.ports[0]] and (.services.postgres.ports[0] | .host_ip == "127.0.0.1" and .published == "5432" and .target == 5432)'
+    ( CS_STATE="$S3"; cs_compose config --format json ) > "$WORK/model.port.json" 2>> "$WORK/model.err"
+    qp() { jq -e "$@" "$WORK/model.port.json" >/dev/null; }
+    assert "PostgreSQL is published on 127.0.0.1:5433 when that port was set" qp \
+        '.services.postgres.ports[0] | .host_ip == "127.0.0.1" and .published == "5433" and .target == 5432'
+    assert "inside the stack the database stays postgres:5432 with another host port" qp \
+        '[.services.backend, .services["backend-b"], .services.migrate] | all(.environment.DOKENE_DB_URL == "jdbc:postgresql://postgres:5432/dokene_cert")'
     assert "the images are the :cert ones" q '
         .services.backend.image == "dokene-backend:cert" and .services.migrate.image == "dokene-backend:cert"
         and .services.keycloak.image == "dokene-keycloak:cert" and .services.frontend.image == "dokene-frontend:cert"

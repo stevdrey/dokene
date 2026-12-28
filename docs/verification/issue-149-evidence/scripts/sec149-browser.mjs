@@ -82,7 +82,10 @@ page.on('response', r => {
 // Sign in as A-OWNER through the real Keycloak flow.
 await page.goto(`${APP}/oauth2/authorization/dokene`);
 await page.fill('#username', 'testuser');
-await page.fill('#password', process.env.DOKENE_TEST_USER_PASSWORD ?? 'testpassword');
+// testuser is a seeded user with its own generated password (issue 314); env149.sh exports it from .env.
+const ownerPassword = process.env.DOKENE_TEST_OWNER_PASSWORD;
+if (!ownerPassword) throw new Error('DOKENE_TEST_OWNER_PASSWORD is not set; run ./scripts/dev-env.sh up, which generates it in .env');
+await page.fill('#password', ownerPassword);
 await page.click('#kc-login');
 await page.waitForURL(u => u.origin === APP, { timeout: 30000 });
 await page.getByRole('navigation').first().waitFor({ timeout: 30000 }).catch(() => {});

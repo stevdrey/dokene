@@ -75,7 +75,10 @@ public final class MessagingApiContract {
         }
     }
 
-    /** {@code POST /api/messages/{messageId}/resolutions}, executes T12; a human may only declare FAILED. */
+    /**
+     * {@code POST /api/messages/{messageId}/resolutions}, executes T12; a human may only declare FAILED. For the stale
+     * claim of a sender who may no longer send it records T11 first, so the version advances by two (issue 550).
+     */
     public record ResolutionRequest(ResolutionOutcome outcome, String note) {
         public ResolutionRequest {
             Objects.requireNonNull(outcome, "outcome is required");

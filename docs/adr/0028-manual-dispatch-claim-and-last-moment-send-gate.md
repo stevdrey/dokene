@@ -6,6 +6,8 @@ Accepted. Implements `POST /api/messages/{messageId}/sends` as frozen by [ADR 00
 
 Amended in place on 2026-12-10 ([#549](https://github.com/stevdrey/dokene/issues/549)): a send attempt whose outcome is unknown holds its customer for one contact interval, counted from the attempt (§2 step 5 and §3). Nothing is stored for it and no contract changes.
 
+Amended in place on 2026-12-15 ([#550](https://github.com/stevdrey/dokene/issues/550)): an owner or admin can settle the stale claim of a member who may no longer send, with the existing resolution call (§4, §5 and §6). Before this, §5 said a person could resolve such a message, but the code refused it. No state, transition, route, error code, column or table is added.
+
 Live sending is off by default. The global kill switch `dokene.messaging.outbound.enabled` and the per tenant switch are configurable and off unless set ([#144](https://github.com/stevdrey/dokene/issues/144), spec 0008). [#218](https://github.com/stevdrey/dokene/issues/218) added the provider template component-schema verification that had to precede it: the registry now records `APPROVED` only when the template's parameter schema matches the mapping, together with its verified parameter format (ADR 0025 §2a).
 
 ## Context
@@ -78,7 +80,7 @@ If the outcome transaction fails, for example during an audit outage (`AuditPers
 - it never resends;
 - it never reports success or failure it did not record.
 
-Further sends of that message are refused. The recovery processor (§5) turns an expired claim into an unknown outcome, and a human resolves it as `FAILED` (T12) after checking the provider side.
+Further sends of that message are refused. The recovery processor (§5) turns an expired claim into an unknown outcome, and a human resolves it as `FAILED` (T12) after checking the provider side. When recovery must keep the claim because its member may no longer send, that same resolution call records the unknown outcome first (§5, amended 2026-12-15, #550).
 
 ### 5. Recovery processor (second PR of #138)
 
@@ -103,15 +105,27 @@ The processor never calls `MessagingProvider`, so a crash between the claim and 
 - the message or customer can no longer be read in the tenant;
 - the transaction fails, for example during an audit outage.
 
-The next run tries again, and a human can still resolve the message with T12 after checking the provider side.
+The next run tries again. In the first two cases it keeps failing for as long as the member may not send, so a person settles the claim instead, as follows.
 
-**Concurrency.** Two processors, or a processor and a late inline outcome, may select the same claim. Whichever takes the locks second sees the claim already completed and does nothing, so exactly one transition is recorded. Startup enforces `claim-timeout` ≥ `send-timeout` + 1m (10s by default; the default `claim-timeout` is 10m). A shorter timeout would let recovery record an unknown outcome while the inline call is still running; the inline record then fails with `INVALID_TRANSITION` and the message stays `SENDING` with an unknown outcome. That is safe, but it is a worse result.
+**Settling the claim of a member who may no longer send (amended 2026-12-15, #550).** An owner or admin of the tenant (`INTEGRATION_MANAGE`), after checking the provider side, calls `POST /api/messages/{messageId}/resolutions` with the message's current version. Under the customer lock and then the message lock, and after the acting member is re-read, the claim is eligible only when all of these hold:
+
+- the message is `SENDING` without an unknown outcome and has a `STARTED` attempt;
+- the attempt's `started_at` is older than the larger of `claim-timeout` and `send-timeout` plus one minute. The second value is a floor: startup checks `claim-timeout` against it only while recovery is enabled, and a younger claim may still guard a call in flight;
+- the sender check of step 2 refuses the member who sent: a lost role, a revoked membership, a reactivated one that is not accepted yet, a removed owner, or a different membership. Recovery and the resolution share this check (`DispatchClaims`), so they cannot disagree.
+
+The call then applies T11 and T12 in one transaction, at one time read from the clock. The version advances by two, the attempt ends as `OUTCOME_UNKNOWN` (so the contact hold of §3 applies), and the message ends `FAILED`. The provider is not called, nothing is sent again, and the former member's access does not change. If any write fails, both steps roll back and the claim stays.
+
+Any other claim is refused with `INVALID_TRANSITION` and nothing is written. The log names the reason with ids only: `NO_OPEN_CLAIM`, `CLAIM_TOO_RECENT` or `SENDER_STILL_AUTHORIZED`. A claim whose member may still send is always left to recovery, so while recovery is disabled such a claim stays open.
+
+**Concurrency.** Two processors, or a processor and a late inline outcome, may select the same claim. Whichever takes the locks second sees the claim already completed and does nothing, so exactly one transition is recorded. A resolution takes the same locks and carries the message version its caller read: if recovery or another resolution completes the claim first, it is refused with `STALE_VERSION`, and if it goes first, recovery finds the claim completed (amended 2026-12-15, #550). Startup enforces `claim-timeout` ≥ `send-timeout` + 1m (10s by default; the default `claim-timeout` is 10m). A shorter timeout would let recovery record an unknown outcome while the inline call is still running; the inline record then fails with `INVALID_TRANSITION` and the message stays `SENDING` with an unknown outcome. That is safe, but it is a worse result.
 
 Recurring candidate generation remains Phase 4.
 
 ### 6. Attribution and context
 
 The send runs in the member's own request context (ADR 0024 §4). Every audit row of the send is attributed to that member, who authorized it, including the system-driven T8 to T11 rows; `ck_audit_attribution` needs no change. The provider adapter reads that same context. No new trusted context type is introduced in this PR. The recovery processor reuses the authorizing member's identity as described in §5, instead of the membership-less worker context ADR 0024 §4 reserves for Phase 4.
+
+One case differs (amended 2026-12-15, #550): when an owner or admin settles the claim of a member who may no longer send, both audit rows, `MESSAGE_SEND_OUTCOME_UNKNOWN` and `MESSAGE_SEND_RESOLVED`, are attributed to the person who settled it. The attempt row still names the member who sent.
 
 ## Consequences
 

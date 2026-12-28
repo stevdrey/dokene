@@ -35,6 +35,11 @@ bash docs/verification/issue-149-evidence/scripts/run-all.sh          # about 30
 `out/sec149-*.out`. A single suite runs with `bash docs/verification/issue-149-evidence/scripts/sec149-perm.sh`;
 `RESULTS=<file>` sends its lines elsewhere. `out/` is not committed; the recorded run is `../outputs.txt`.
 
+Logins: `testuser`, `testoperator` and `testviewer` come from the standard seed and log in with their own generated
+passwords (`DOKENE_TEST_OWNER_PASSWORD`, `DOKENE_TEST_OPERATOR_PASSWORD`, `DOKENE_TEST_VIEWER_PASSWORD` in `.env`,
+written by `./scripts/dev-env.sh up`). The four users `fixtures149.sh` creates and the throwaway ones share one harness
+password. `qa_password` in `qa149.sh` picks the right one per user; `selftest149.sh` covers it offline.
+
 To run beside a standard dev stack without touching it, source `isolated149.sh` first in every shell, then
 `docker compose up -d --build` (the `:qa149` images), `scripts/seed-local-qa.sh`, `fixtures149.sh` and `run-all.sh`.
 

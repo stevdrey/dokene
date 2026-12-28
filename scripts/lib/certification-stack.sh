@@ -14,7 +14,9 @@ CS_OVERRIDE="$CS_ROOT_DIR/infra/docker/certification/compose.certification.yaml"
 CS_FIXTURES_DIR="$CS_ROOT_DIR/infra/docker/provider-doubles/fixtures"
 # The label compose.certification.yaml puts on the database volume; `down` deletes no volume without it.
 CS_LABEL='io.dokene.certification=true'
-CS_HOST_PORTS='5432 5173 8080 8081 8082'
+# The host ports that cannot be moved: the frontend, both instances and Keycloak. The database host port is CS_DB_PORT.
+CS_FIXED_PORTS='5173 8080 8081 8082'
+CS_DB_PORT=5432
 CS_URL_A='http://localhost:8080'
 CS_URL_B='http://localhost:8082'
 CS_KEYCLOAK_URL='http://localhost:8081'
@@ -115,6 +117,8 @@ cs_generate_state() {
         || return 1
     {
         printf 'DOKENE_DB_NAME=dokene_cert\n'
+        # The name compose.yaml already reads for the published port; inside the stack the database stays postgres:5432.
+        printf 'DOKENE_DB_HOST_PORT=%s\n' "$CS_DB_PORT"
         printf 'DOKENE_DB_BOOTSTRAP_USERNAME=dokene_admin\n'
         printf 'DOKENE_DB_BOOTSTRAP_PASSWORD=%s\n' "$bootstrap"
         printf 'DOKENE_DB_MIGRATION_PASSWORD=%s\n' "$migration"
@@ -220,6 +224,47 @@ cs_save_switches() {
         printf 'CERT_OUTBOUND=%s\n' "$CS_SW_OUTBOUND"
         printf 'CERT_SEND_RATE=%s\n' "$CS_SW_RATE"
     } | cs_write_private "$state/stack.env" 600
+}
+
+# --- database host port
+
+# cs_read_db_port: reads DOKENE_CERT_DB_PORT from the caller's environment into CS_DB_PORT, 5432 when it is not set.
+# Returns 2 and names the variable on anything but a whole number from 1024 to 65535 that is not a fixed port.
+cs_read_db_port() {
+    local port="${DOKENE_CERT_DB_PORT-5432}" fixed
+    if [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ]; then
+        for fixed in $CS_FIXED_PORTS; do
+            [ "$port" = "$fixed" ] || continue
+            cs_log "certification-stack: DOKENE_CERT_DB_PORT must not be $fixed, which this stack publishes for another service"
+            return 2
+        done
+        CS_DB_PORT="$port"
+        return 0
+    fi
+    cs_log "certification-stack: DOKENE_CERT_DB_PORT must be a whole number from 1024 to 65535"
+    return 2
+}
+
+# cs_host_ports: every host port `up` probes before it starts anything, the database host port first.
+cs_host_ports() { printf '%s %s' "$CS_DB_PORT" "$CS_FIXED_PORTS"; }
+
+# cs_saved_db_port STATE: the database host port `up` saved. A state folder made before the port could be set has no
+# such line, and that stack publishes 5432.
+cs_saved_db_port() {
+    local saved
+    saved="$(cs_env_get "$1" DOKENE_DB_HOST_PORT)"
+    printf '%s' "${saved:-5432}"
+}
+
+# cs_db_port: the host port PostgreSQL is published on. The running container is asked first; the saved value
+# answers while there is no such container or it publishes nothing.
+cs_db_port() {
+    local container port=""
+    container="$(cs_container postgres)"
+    [ -n "$container" ] && port="$(docker inspect "$container" 2>/dev/null \
+        | jq -r '.[0].NetworkSettings.Ports["5432/tcp"][0].HostPort // empty' 2>/dev/null)"
+    [[ "$port" =~ ^[0-9]+$ ]] || port="$(cs_saved_db_port "$CS_STATE")"
+    printf '%s' "$port"
 }
 
 # --- compose and docker
