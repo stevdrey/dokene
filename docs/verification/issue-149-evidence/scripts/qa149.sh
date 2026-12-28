@@ -174,6 +174,36 @@ runtime_grants() { psqlq "select string_agg(privilege_type,',' order by privileg
 kc_token() { printf '%s' "$KC_BOOTSTRAP_ADMIN_PASSWORD" | curl -s -d grant_type=password -d client_id=admin-cli -d "username=$KC_BOOTSTRAP_ADMIN_USERNAME" --data-urlencode "password@-" "http://localhost:${KEYCLOAK_PORT:-8081}/realms/master/protocol/openid-connect/token" | jq -r .access_token; }
 # The bearer token reaches curl as a header file and the body, which holds the password, on stdin (issue 327).
 kc_create_user() { local tok; tok=$(kc_token); QA_PW="$PW" jq -nc --arg u "$1" '{username:$u,email:($u+"@dokene.local"),firstName:"QA",lastName:"Temp",enabled:true,emailVerified:true,credentials:[{type:"password",value:$ENV.QA_PW,temporary:false}]}' | curl -s -o /dev/null -w '%{http_code}' -X POST -H @<(printf 'Authorization: Bearer %s\n' "$tok") -H 'Content-Type: application/json' "http://localhost:${KEYCLOAK_PORT:-8081}/admin/realms/dokene/users" --data-binary @-; }
+# Since issue 317 a new membership is INVITED until its invitee accepts it in their own session.
+accept_invitation() { req "$1" - POST "/api/tenants/$2/invitation/acceptance" -; } # <invitee> <tenant>
+# ensure_active_member <owner> <tenant> <invitee> <identity> <role>: leaves <invitee> an ACTIVE member with <role>,
+# whatever state an earlier run left. A REVOKED membership is reactivated back to INVITED first. Same steps as
+# ensure_active_membership in scripts/seed-local-qa.sh. Returns 1 as soon as a step is refused.
+ensure_active_member() {
+  local cur role status
+  cur=$(getj "$1" "$2" /api/memberships | jq -r --arg i "$4" '[.[]|select(.identityId==$i)][0] | "\(.role // "")/\(.status // "")"')
+  role=${cur%%/*}; status=${cur#*/}
+  case $status in
+    "") req "$1" "$2" POST /api/memberships "{\"identityId\":\"$4\",\"role\":\"$5\"}"
+      [ "$CODE" = 201 ] || { echo "  FAILED  invite $3 as $5 ($CODE)" >&2; return 1; }
+      echo "  invited $3 as $5 ($CODE)"; role=$5; status=INVITED;;
+    REVOKED) req "$1" "$2" POST "/api/memberships/$4/reactivation" -
+      [ "$CODE" = 200 ] || { echo "  FAILED  reactivate $3 ($CODE)" >&2; return 1; }
+      echo "  reactivated $3 ($CODE)"; status=INVITED;;
+    ACTIVE|INVITED) ;;
+    *) echo "  FAILED  $3 is $cur in tenant $2; resume it or reset the local database" >&2; return 1;;
+  esac
+  if [ "$role" != "$5" ]; then
+    req "$1" "$2" PUT "/api/memberships/$4/role" "{\"role\":\"$5\"}"
+    [ "$CODE" = 204 ] || { echo "  FAILED  change $3 to $5 ($CODE)" >&2; return 1; }
+    echo "  changed $3 to $5 ($CODE)"
+  fi
+  if [ "$status" = INVITED ]; then
+    accept_invitation "$3" "$2"
+    [ "$CODE" = 200 ] || { echo "  FAILED  $3 accepts the invitation ($CODE)" >&2; return 1; }
+    echo "  accepted $3 is an ACTIVE $5 ($CODE)"
+  else echo "  ok      $3 is an ACTIVE $5"; fi
+}
 # Every script starts from the send ready defaults of the case table: verified integrations, approved mappings,
 # tenant switches on. A previous script that died halfway may have left them otherwise.
 ensure_fixtures() {
