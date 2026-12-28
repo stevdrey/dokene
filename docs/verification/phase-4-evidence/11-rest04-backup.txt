@@ -1,0 +1,30 @@
+# P4-REST-04. 2026-12-24T15:15:01Z
+## work in flight
+TA send left uncertain 3e12df63-347f-4017-9b60-f4e78843b5f2: 201 SENDING  true 
+TB send left uncertain 1f227692-ac72-47bf-a1df-868df0e1fbfd: 201 SENDING  true 
+ Container dokene-cert-backend-b-1 Stopped 
+ Container dokene-cert-backend-1 Killed 
+claimed work left by the ended instance A: 1
+## source at backup time
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | APPROVED | f | 2
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | FAILED | f | 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | READ | f | 2
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | SENDING | t | 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | SENT | f | 7
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | APPROVED | f | 1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | FAILED | f | 2
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | SENDING | t | 1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | SENT | f | 7
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | PENDING | 1
+double send calls before the backup: a=13 b=9; request lines: 32
+## backup 2026-12-24T15:15:23Z
+backup exit 0
+backup 20261224T151524Z-51ce349 is complete in <run folder>/backups
+backupId 20261224T151524Z-51ce349
+  dokene-20261224T151524Z-51ce349.manifest.json
+  dokene-20261224T151524Z-51ce349.ok
+  dokene-20261224T151524Z-51ce349.tar.age
+## bring both instances back 2026-12-24T15:15:24Z
+ Container dokene-cert-backend-1 Started 
+ Container dokene-cert-backend-b-1 Started 
