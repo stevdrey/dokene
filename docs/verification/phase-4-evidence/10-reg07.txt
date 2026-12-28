@@ -1,0 +1,21 @@
+message f6289105-5509-4a17-8491-0eff68075a29 of the walk customer 04ef58a7-faef-4898-9ff8-d7de697478d6
+after the send in the browser: status=SENT origin=AI_DRAFT providerMessageId=stored sentAt=2026-12-24T15:10:42.707977Z deliveredAt= readAt= attempts=["ACCEPTED"]
+double: 2026-12-24T15:10:42.701391377Z #28 POST /100000000000001/messages kind=send token=A bytes=400 instance=a
+report delivered through http://localhost:8082: 200
+after delivered: status=DELIVERED origin=AI_DRAFT providerMessageId=stored sentAt=2026-12-24T15:10:42.707977Z deliveredAt=2026-12-24T15:11:29Z readAt= attempts=["ACCEPTED"]
+report read through http://localhost:8080: 200
+after read: status=READ origin=AI_DRAFT providerMessageId=stored sentAt=2026-12-24T15:10:42.707977Z deliveredAt=2026-12-24T15:11:29Z readAt=2026-12-24T15:11:32Z attempts=["ACCEPTED"]
+events: ["SUBMITTED:->PENDING_APPROVAL:MEMBER","APPROVED:PENDING_APPROVAL>APPROVED:MEMBER","SEND_REQUESTED:APPROVED>QUEUED:MEMBER","SEND_ATTEMPT_STARTED:QUEUED>SENDING:SYSTEM","SENT:SENDING>SENT:SYSTEM","DELIVERY_UPDATED:SENT>DELIVERED:PROVIDER","DELIVERY_UPDATED:DELIVERED>READ:PROVIDER"]
+
+===== second customer, one browser session, with the delivery reports
+--- after the send
+Historial de mensajes | Actualizar historial | Aceptado por el proveedor | Seguimiento por recompra | · | Borrador de IA | · | 24 dic 2026, 09:14 a. m. | Aún sin confirmación de entrega | receipt_long | Historial reciente de compras | 1 compras recientes | Compra de prueba | 19 nov 2025 | Registrada | ÚLTIMA INTERACCIÓN REGISTRADA | No se registran interacciones previas en este ciclo. | info | Dokene te ayuda a recor
+message 41a5fe39-13d4-4fc5-9790-9ccb137ae50b status=SENT origin=AI_DRAFT
+report delivered through http://localhost:8082: 200
+--- after the delivery report
+Historial de mensajes | Actualizar historial | Entregado | Seguimiento por recompra | · | Borrador de IA | · | 24 dic 2026, 09:14 a. m. | Entregado al teléfono del cliente | receipt_long | Historial reciente de compras | 1 compras recientes | Compra de prueba | 19 nov 2025 | Registrada | ÚLTIMA INTERACCIÓN REGISTRADA | No se registran interacciones previas en este ciclo. | info | Dokene te ayuda a recordar tus compro
+report read through http://localhost:8080: 200
+--- after the read report
+Historial de mensajes | Actualizar historial | Leído | Seguimiento por recompra | · | Borrador de IA | · | 24 dic 2026, 09:14 a. m. | El cliente abrió el mensaje | receipt_long | Historial reciente de compras | 1 compras recientes | Compra de prueba | 19 nov 2025 | Registrada | ÚLTIMA INTERACCIÓN REGISTRADA | No se registran interacciones previas en este ciclo. | info | Dokene te ayuda a recordar tus compromisos. Pue
+--- history opened
+Historial de mensajes | Actualizar historial | Leído | Seguimiento por recompra | · | Borrador de IA | · | 24 dic 2026, 09:14 a. m. | El cliente abrió el mensaje | Actualizar | Leído | El cliente abrió el mensaje | Teléfono | [tel] | Aceptado por el proveedor | 24 dic 2026, 09:14 a. m. | Entregado | 24 dic 2026, 09:14 a. m. | Leído | 24 dic 2026, 09:14 a. m. | Texto del mensaje | Hola, ¿cómo te fue con tu última comp
