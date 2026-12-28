@@ -88,9 +88,10 @@ function parseChangedLines(diff) {
 }
 
 function changedLines(root, base, tree) {
-  // Explicit options, so that the developer's Git configuration does not change paths, content or renames.
+  // Explicit options, so that the developer's Git configuration does not change paths, content or renames. A moved file
+  // counts as new: moving a class into production can create a duplicate there without editing a line.
   return parseChangedLines(git(root, '-c', 'core.quotePath=false', 'diff', '--unified=0', '--inter-hunk-context=0',
-    '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/',
+    '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/',
     base, tree, '--', 'backend/'));
 }
 

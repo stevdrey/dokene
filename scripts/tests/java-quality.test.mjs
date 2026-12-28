@@ -15,6 +15,12 @@ import {
   touches,
 } from '../java-quality.mjs';
 
+// Git exports these to hooks. An inherited GIT_DIR would point the scratch repository's commands, and the code under test,
+// at the developer's own repository.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith('GIT_')) delete process.env[name];
+}
+
 const BACKEND = fileURLToPath(new URL('../../backend/', import.meta.url));
 const EVERY_LINE = [{ start: 1, end: 10_000 }];
 
@@ -59,7 +65,7 @@ describe('changed lines', () => {
     assert.equal(touches(undefined, 1, 9), false);
   });
 
-  test('uncommitted, untracked and renamed files of the candidate count, whatever the Git settings', t => {
+  test('uncommitted, untracked and moved files of the candidate count, whatever the Git settings', t => {
     const root = mkdtempSync(join(tmpdir(), 'java-quality-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const git = (...args) => {
@@ -85,15 +91,12 @@ describe('changed lines', () => {
     renameSync(file('Old.java'), file('Moved.java'));
 
     const { base, tree } = candidateIdentity(root, 'main');
-    const previous = process.env.GIT_DIFF_OPTS;
-    t.after(() => {
-      if (previous === undefined) delete process.env.GIT_DIFF_OPTS;
-      else process.env.GIT_DIFF_OPTS = previous;
-    });
+    t.after(() => { delete process.env.GIT_DIFF_OPTS; });
     // Git lets this variable override --unified=0.
     process.env.GIT_DIFF_OPTS = '--unified=20';
     assert.deepEqual(Object.fromEntries(changedLines(root, base, tree)), {
       'backend/Edited.java': [{ start: 2, end: 2 }, { start: 4, end: 4 }],
+      'backend/Moved.java': [{ start: 1, end: 4 }],
       'backend/Nul.java': [{ start: 1, end: 1 }],
       'backend/Untracked.java': [{ start: 1, end: 2 }],
     });

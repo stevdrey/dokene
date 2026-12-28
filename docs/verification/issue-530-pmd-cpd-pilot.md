@@ -37,6 +37,7 @@ image build rely on, is unchanged.
 - **CPD:** duplicates of which at least one side touches a changed line, with every side listed as `changed` or
   `unchanged`. CPD always reads all of `backend/src/main/java`, and a report that lacks one of the candidate's files is
   partial. Test code is not scanned for duplicates.
+- **Moved files** count as new, for both tools: a class moved into production can duplicate code there without an edit.
 - **Generated code** is excluded by scope: annotation processors write to `backend/build/`, which neither tool reads.
   The repository holds no generated Java under `backend/src`.
 
