@@ -254,3 +254,9 @@ Synthetic, versioned evaluation of recommendations and drafts ([ADR 0021](../doc
 - Reports are written to `build/reports/ai-eval/` (`.json` and `.md`). See `docs/verification/issue-98-ai-evaluation-verification.md` for the procedure, rubric and known limitations.
 
 Flyway does not baseline a non-empty schema, validates applied migrations, and has clean disabled. The migration callback provisions the active signing key into a migration-owned database table via parameterized JDBC binding, and Migration V3 installs the verifier that makes signed, 60-second tenant capabilities authoritative for RLS; the runtime role cannot read the stored key. A startup failure on an unexpected schema must be investigated rather than bypassed.
+
+## Static analysis (advisory)
+
+`node scripts/java-quality.mjs --base origin/main`, from the repository root, reports PMD findings and duplicated code
+related to the current change. Findings never fail it; a missing or partial report does. Rules, baseline and limits are
+in the [pilot record](../docs/verification/issue-530-pmd-cpd-pilot.md).

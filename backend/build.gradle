@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'pmd'
     id 'org.springframework.boot' version '4.2.1'
     id 'io.spring.dependency-management' version '1.1.7'
     id 'org.owasp.dependencycheck' version '13.1.0'
@@ -172,4 +173,95 @@ dependencyCheck {
 // Every test task (test, spikeTest, aiEvalLive) drives dispatch recovery directly; a background run would race them.
 tasks.withType(Test).configureEach {
     systemProperty 'dokene.messaging.recovery.enabled', 'false'
+}
+
+// Advisory PMD and CPD pilot (issue 530, docs/verification/issue-530-pmd-cpd-pilot.md). Findings never fail a build; a
+// report that could not be produced does. scripts/java-quality.mjs runs these tasks and relates the reports to a base ref.
+def pmdVersion = '7.30.0'
+def cpdMinimumTokens = 100
+
+pmd {
+    toolVersion = pmdVersion
+    ruleSets = []
+    ignoreFailures = true
+    consoleOutput = false
+}
+
+tasks.withType(Pmd).configureEach {
+    reports {
+        xml.required = true
+        html.required = false
+    }
+}
+tasks.named('pmdMain') {
+    ruleSetFiles = files('config/pmd/main-ruleset.xml')
+}
+tasks.named('pmdTest') {
+    ruleSetFiles = files('config/pmd/test-ruleset.xml')
+}
+
+configurations {
+    cpd {
+        canBeConsumed = false
+        description = 'The CPD command line, on the PMD version of the pmd plugin.'
+    }
+}
+
+dependencies {
+    cpd("net.sourceforge.pmd:pmd-cli:${pmdVersion}") {
+        // The graphical rule designer and its JavaFX libraries; `cpd` does not use them.
+        exclude group: 'net.sourceforge.pmd', module: 'pmd-designer'
+    }
+    cpd "net.sourceforge.pmd:pmd-java:${pmdVersion}"
+}
+
+// CPD has no Gradle plugin of its own. It reads whole source trees, so an unchanged original stays in a cluster with its
+// new copy. Only src/main/java is passed: annotation processors write to build/generated, which is never scanned.
+def registerCpd = { String name, String details, File sources, List<String> extraArguments ->
+    tasks.register(name, JavaExec) {
+        description = details
+        group = 'verification'
+        def report = layout.buildDirectory.file("reports/cpd/${name}.xml")
+        inputs.dir(sources).withPathSensitivity(PathSensitivity.ABSOLUTE)
+        outputs.file(report)
+        classpath = configurations.cpd
+        mainClass = 'net.sourceforge.pmd.cli.PmdCli'
+        args 'cpd', '--language', 'java', '--minimum-tokens', cpdMinimumTokens, '--dir', sources, '--format', 'xml',
+                '--report-file', report.get().asFile, '--no-fail-on-violation'
+        args extraArguments
+        doFirst {
+            // A failed run must not leave the report of an earlier one behind.
+            delete report
+        }
+    }
+}
+registerCpd('cpdMain', 'Finds duplicated code in the whole production source tree.', file('src/main/java'), [])
+registerCpd('cpdMainNormalized', 'Experiment: cpdMain with identifiers normalized, so renamed copies match too.',
+        file('src/main/java'), ['--ignore-identifiers'])
+
+tasks.register('qualityReports') {
+    description = 'Writes the advisory PMD and CPD reports to build/reports.'
+    group = 'verification'
+    dependsOn 'pmdMain', 'pmdTest', 'cpdMain'
+}
+
+// The same rules and CPD settings on the control sources, which scripts/tests/java-quality.test.mjs checks. They are
+// analyzed but never compiled, so they belong to no source set.
+['Main', 'Test'].each { kind ->
+    tasks.register("pmdFixtures${kind}", Pmd) {
+        description = "Runs the ${kind.toLowerCase()} PMD rules on the control sources."
+        source = fileTree("config/quality-fixtures/${kind.toLowerCase()}")
+        ruleSetFiles = files("config/pmd/${kind.toLowerCase()}-ruleset.xml")
+        classpath = configurations.testCompileClasspath
+        reports.xml.outputLocation = layout.buildDirectory.file("reports/pmd/fixtures-${kind.toLowerCase()}.xml")
+    }
+}
+registerCpd('cpdFixtures', 'Runs CPD on the control sources.', file('config/quality-fixtures/main'), [])
+registerCpd('cpdFixturesNormalized', 'Runs CPD on the control sources with identifiers normalized.',
+        file('config/quality-fixtures/main'), ['--ignore-identifiers'])
+
+tasks.register('qualityFixtureReports') {
+    description = 'Writes the PMD and CPD reports of the control sources.'
+    group = 'verification'
+    dependsOn 'pmdFixturesMain', 'pmdFixturesTest', 'cpdFixtures', 'cpdFixturesNormalized'
 }
