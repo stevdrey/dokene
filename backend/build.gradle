@@ -43,8 +43,10 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-oauth2-client'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
-    // Provides Micrometer MeterRegistry only; every actuator endpoint stays disabled and unexposed (see application.yml).
+    // Provides the Micrometer MeterRegistry. Every actuator endpoint stays disabled and unexposed (see application.yml),
+    // except the Prometheus scrape of the operations meters when a deployment turns it on (ADR 0044, issue 547).
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'io.micrometer:micrometer-registry-prometheus'
     implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.45'
     implementation 'com.openai:openai-java:5.7.0'
     runtimeOnly 'org.flywaydb:flyway-database-postgresql'
@@ -68,6 +70,9 @@ tasks.named('test') {
     // change there must rerun them.
     inputs.file('../compose.yaml').withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'dokene.test.compose-file', file('../compose.yaml').absolutePath
+    // MetricsExportSystemTest checks the committed alert rules against a real scrape (issue 547).
+    inputs.file('../infra/monitoring/dokene-alerts.yml').withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'dokene.test.alert-rules', file('../infra/monitoring/dokene-alerts.yml').absolutePath
     // The Spring test context cache keeps one application context per distinct test configuration, and the suite
     // has more of them than fit in the 512 MB default of a test worker (issue #504).
     maxHeapSize = '1g'
