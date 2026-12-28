@@ -211,6 +211,9 @@ dependencies {
     cpd("net.sourceforge.pmd:pmd-cli:${pmdVersion}") {
         // The graphical rule designer and its JavaFX libraries; `cpd` does not use them.
         exclude group: 'net.sourceforge.pmd', module: 'pmd-designer'
+        // The progress bar of `pmd check`, which `cpd` does not show. Dependency-Check reports its JLine 3.29.0 for
+        // CVE-2026-56740 and CVE-2026-56741, two defects of JLine's Telnet module, which was never on this classpath.
+        exclude group: 'me.tongfei', module: 'progressbar'
     }
     cpd "net.sourceforge.pmd:pmd-java:${pmdVersion}"
 }

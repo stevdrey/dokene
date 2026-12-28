@@ -126,4 +126,7 @@ only stops at text it cannot split into tokens; its task then fails and the scri
 - A finding that a change causes in a file it does not touch is counted in the whole tree only.
 - CPD without normalization misses renamed copies, and any copy under 100 tokens.
 - The OWASP Dependency-Check workflow now also sees the libraries of PMD and CPD. They are build tools and are not part of
-  the application. PMD's graphical designer and its JavaFX libraries are excluded.
+  the application. Two parts of PMD's command line that `cpd` does not use are excluded: the graphical designer with its
+  JavaFX libraries, and the progress bar with JLine 3.29.0. The latter failed that workflow for CVE-2026-56740 and
+  CVE-2026-56741. Both are defects of JLine's Telnet module, which PMD does not bring in, but dropping an unused library
+  is better than a suppression.
