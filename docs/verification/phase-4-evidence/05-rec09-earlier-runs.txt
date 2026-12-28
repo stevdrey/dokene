@@ -1,0 +1,124 @@
+===== 05a-rec09-first-run-mac-slept
+# P4-REC-09. 2026-12-24T12:58:03Z
+## ledger before
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 1 | - | 14
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 1 | - | 9
+instance A holds 5 claims older than 1s at 2026-12-24T12:58:17Z; ending it
+ Container dokene-cert-backend-1 Killed 
+killed at 2026-12-24T12:58:17Z
+locker: NOTICE:  locked 5 rows DO 
+## ledger after the kill, 2026-12-24T12:59:31Z
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 | - | 5
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 1 | - | 16
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 1 | - | 11
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 1 | - | 17
+claims left by cert-a: 5
+0b5508d6-729c-4492-b0c1-c0a3d074a205 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | 1 | 2026-12-24 12:58:16.476285+00 | 2026-12-24 13:00:16.476285+00
+d8b1fb4d-cc67-4f50-85c5-a6513f1d1cd4 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | 1 | 2026-12-24 12:58:16.476285+00 | 2026-12-24 13:00:16.476285+00
+f460466e-bb9e-41f9-ac5e-c81d97c3a510 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | 1 | 2026-12-24 12:58:16.476285+00 | 2026-12-24 13:00:16.476285+00
+f7003c52-6262-40d8-92c4-8309f1d66179 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | 1 | 2026-12-24 12:58:16.476285+00 | 2026-12-24 13:00:16.476285+00
+f70178b9-e376-4d8f-95e2-08e74a618fbc | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | 1 | 2026-12-24 12:58:16.476285+00 | 2026-12-24 13:00:16.476285+00
+instance A health: stopped; instance B: healthy
+## summary through B while the lease runs out (changes only)
+2026-12-24T12:59:31Z TA 200 pending=0 due=0 claimed=5 expiredClaims=0 retry=0 exhausted=0 lastRun=OK health=HEALTHY
+TB 2026-12-24T13:04:42Z 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=HEALTHY
+## ledger at the end, 2026-12-24T13:04:42Z
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 | - | 5
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 1 | - | 16
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 1 | - | 11
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 1 | - | 17
+## the items A left: state, worker, attempts
+0b5508d6-729c-4492-b0c1-c0a3d074a205 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 |  | - | 
+d8b1fb4d-cc67-4f50-85c5-a6513f1d1cd4 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 |  | - | 
+f460466e-bb9e-41f9-ac5e-c81d97c3a510 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 |  | - | 
+f7003c52-6262-40d8-92c4-8309f1d66179 | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 |  | - | 
+f70178b9-e376-4d8f-95e2-08e74a618fbc | 1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | CLAIMED | cert-a | 1 |  | - | 
+## log lines of instance B after the kill
+2026-12-24T12:56:16.084Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=1, itemsCompleted=1, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:31.132Z Follow-up work batch processed; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:56:31.156Z Follow-up work batch processed; tenantId=69b860fd-4fa3-4237-b37e-3804ae41c6ad, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:56:31.157Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=3, itemsEnqueued=3, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:56:46.198Z Follow-up work batch processed; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:56:46.214Z Follow-up work batch processed; tenantId=69b860fd-4fa3-4237-b37e-3804ae41c6ad, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:56:46.214Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=4, itemsEnqueued=4, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:58:16.539Z Follow-up work batch processed; tenantId=69b860fd-4fa3-4237-b37e-3804ae41c6ad, availability=HEALTHY, claimed=7, completed=7, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:58:16.539Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=7, itemsEnqueued=7, itemsClaimed=7, itemsCompleted=7, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T12:58:56.306Z Follow-up work batch processed; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, availability=HEALTHY, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:58:56.322Z Follow-up work batch processed; tenantId=69b860fd-4fa3-4237-b37e-3804ae41c6ad, availability=HEALTHY, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T12:58:56.322Z Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=2, itemsEnqueued=2, itemsClaimed=2, itemsCompleted=2, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+## last log lines of instance A
+2026-12-24T12:57:16.323Z  INFO 1 --- [dokene] [ow-up-scheduler] [] .g.s.d.f.a.FollowUpSchedulingCoordinator : Follow-up scheduler tick; workerId=cert-a, tenantsVisited=2, candidatesRecorded=4, itemsEnqueued=4, itemsClaimed=4, itemsCompleted=4, tenantsDeferred=
+2026-12-24T12:58:16.468Z  INFO 1 --- [dokene] [ow-up-scheduler] [] i.g.s.d.f.a.FollowUpCandidateGenerator   : Follow-up candidates recorded; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, recorded=7, batchFull=false
+2026-12-24T12:58:16.474Z  INFO 1 --- [dokene] [ow-up-scheduler] [] i.g.s.d.f.a.FollowUpWorkLedger           : Follow-up work enqueued; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, enqueued=7
+
+===== 05b-rec09-second-run-no-claim-caught
+# P4-REC-09, second run with a timestamped watch. 2026-12-24T13:10:23Z
+ Container dokene-cert-backend-1 Started 
+## ledger before
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 1 | - | 16
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 1 | - | 11
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 2 | - | 5
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 1 | - | 17
+no claim of cert-a was caught
+
+===== 05c-rec09-third-run-mac-slept
+# P4-REC-09, third run: instance B stopped while A claims, started again right after the kill. 2026-12-24T14:01:00Z
+ Container dokene-cert-backend-b-1 Stopped 
+instance B stopped at 2026-12-24T14:01:02Z
+## ledger before
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 1 | - | 16
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 1 | - | 15
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 2 | - | 5
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 1 | - | 17
+instance A holds 1 claims older than 1s at 2026-12-24T14:01:41Z; ending it
+ Container dokene-cert-backend-1 Killed 
+killed at 2026-12-24T14:01:41Z
+ Container dokene-cert-backend-b-1 Started 
+instance B started at 2026-12-24T14:01:50Z
+claims left by cert-a: 1
+2955bfb0-4762-4f86-a0b8-5613eb2e2b01 | 1 | 2026-12-24 14:01:40.265303+00 | 2026-12-24 14:03:40.270699+00
+## watch: db time | tracked rows by state/worker/attempts | min lease | scheduler last recorded | sessions in a transaction | locks waiting || summary through B
+14:01:50 | CLAIMED/cert-a/a1x1 | 14:03:40 | 14:01:25 | 0 | 0 || 200 claimed=1 expiredClaims=0 pending=27 lastRun=OK
+14:02:04 | CLAIMED/cert-a/a1x1 | 14:03:40 | 14:02:02 | 0 | 0 || 200 claimed=1 expiredClaims=0 pending=26 lastRun=OK
+14:02:17 | CLAIMED/cert-a/a1x1 | 14:03:40 | 14:02:17 | 0 | 0 || 200 claimed=1 expiredClaims=0 pending=25 lastRun=OK
+14:08:21 | CLAIMED/cert-a/a1x1 | 14:03:40 | 14:02:17 | 0 | 0 || 200 claimed=1 expiredClaims=1 pending=25 lastRun=STALE
+14:08:24 | COMPLETED/cert-b/a2x1 |  | 14:08:23 | 0 | 0 || 200 claimed=0 expiredClaims=0 pending=25 lastRun=OK
+locker: NOTICE:  locked 1 rows DO 
+## the items A left, at the end 2026-12-24T14:08:24Z
+2955bfb0-4762-4f86-a0b8-5613eb2e2b01 | COMPLETED | cert-b | 2 |  | - | 2026-12-24 14:08:23.798264+00
+## ledger at the end
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-a | 1 | - | 18
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 1 | - | 17
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | COMPLETED | cert-b | 2 | - | 6
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | PENDING |  | 0 | - | 25
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-a | 1 | - | 10
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | COMPLETED | cert-b | 1 | - | 17
+## instance B log since the kill
+2026-12-24T14:01:46.810Z INFO Follow-up scheduler enabled; workerId=cert-b, generation=true, processing=true, tenantsPerTick=50, workBatchSize=10
+2026-12-24T14:01:46.912Z WARN Workspace provisioning mode: open (every signed in identity may provision); max workspaces per identity: 1000
+2026-12-24T14:02:02.638Z INFO Follow-up work batch processed; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T14:02:02.653Z INFO Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=1, itemsCompleted=1, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T14:02:17.693Z INFO Follow-up work batch processed; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T14:02:17.711Z INFO Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=1, itemsCompleted=1, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+2026-12-24T14:08:23.799Z INFO Follow-up work batch processed; tenantId=1abb3efd-4a6a-4612-99a2-9ad9b2e58296, availability=UNKNOWN, claimed=1, completed=1, retryScheduled=0, exhausted=0, recoveryRequired=0, stale=0, abandoned=0
+2026-12-24T14:08:23.814Z INFO Follow-up scheduler tick; workerId=cert-b, tenantsVisited=2, candidatesRecorded=0, itemsEnqueued=0, itemsClaimed=1, itemsCompleted=1, tenantsDeferred=0, tenantsNotAdmitted=0, failures=0, cutShort=false
+## database log since the kill
+2026-12-24 14:01:48.282 UTC [3070] LOG:  unexpected EOF on client connection with an open transaction
+
+===== 05d-plain-kill-probes
+# plain kill of instance A, no lock held. 2026-12-24T14:09:45Z
+ Container dokene-cert-backend-1 Started 
+14:09:55 B-http=401 keycloak=200 db=[14:09:54 sched=14:09:54 active=0] exec-in-B=ok
+14:09:55 B-http=401 keycloak=200 db=[14:09:55 sched=14:09:54 active=0] exec-in-B=ok
+ Container dokene-cert-backend-1 Killed 
+killed at 2026-12-24T14:09:55Z
+14:09:55 B-http=401 keycloak=200 db=[14:09:55 sched=14:09:54 active=0] exec-in-B=ok
+14:19:31 B-http=401 keycloak=200 db=[14:12:16 sched=14:12:09 active=0] exec-in-B=ok
+## scheduler tick gaps over 20s, from the full probe log
+

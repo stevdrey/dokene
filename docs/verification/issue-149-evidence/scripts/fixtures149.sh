@@ -49,17 +49,8 @@ fi
 echo "  A=$A"; echo "  B=$B"
 
 echo "== 4. memberships"
-member() { # owner tenant identity role
-  local cur; cur=$(getj "$1" "$2" /api/memberships | jq -r --arg i "$3" '[.[]|select(.identityId==$i)][0] | "\(.role // "")/\(.status // "")"')
-  case $cur in
-    "$4/ACTIVE") echo "  ok      $3 is $4";;
-    "/") req "$1" "$2" POST /api/memberships "{\"identityId\":\"$3\",\"role\":\"$4\"}"; echo "  added   $3 as $4 ($CODE)";;
-    */ACTIVE) req "$1" "$2" PUT "/api/memberships/$3/role" "{\"role\":\"$4\"}"; echo "  changed $3 to $4 ($CODE)";;
-    *) echo "  WARN    $3 is $cur in tenant $2 (revoked memberships cannot be reactivated)";;
-  esac
-}
-member testuser "$A" "$ID_A_ADMIN" ADMIN
-member testowner2 "$B" "$ID_B_OPERATOR" OPERATOR
+ensure_active_member testuser "$A" testadmin "$ID_A_ADMIN" ADMIN || exit 1
+ensure_active_member testowner2 "$B" testoperator2 "$ID_B_OPERATOR" OPERATOR || exit 1
 
 PN_A=100000000000001; PN_B=100000000000002; WABA_A=200000000000001; WABA_B=200000000000002
 cat > "$OUTD/ids" <<EOF

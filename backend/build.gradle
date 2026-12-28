@@ -1,6 +1,6 @@
 plugins {
     id 'java'
-    id 'org.springframework.boot' version '4.2.0'
+    id 'org.springframework.boot' version '4.2.1'
     id 'io.spring.dependency-management' version '1.1.7'
     id 'org.owasp.dependencycheck' version '13.1.0'
 }
@@ -10,8 +10,8 @@ version = '0.0.1-SNAPSHOT'
 
 description = 'Dokene backend'
 
-// Spring Boot 4.2.0 manages Tomcat 11.0.27. Remove once Spring Boot manages Tomcat 11.0.29 or later (CVE-2026-116830, CVE-2026-118028).
-ext['tomcat.version'] = '11.0.29'
+// Spring Boot 4.2.0 manages Tomcat 11.0.27. Remove once Spring Boot manages Tomcat 11.0.30 or later (CVE-2026-116830, CVE-2026-118028, CVE-2026-136767).
+ext['tomcat.version'] = '11.0.30'
 // Remove once Spring Boot manages the PostgreSQL driver 42.7.15 or later (CVE-2026-134841 to CVE-2026-134848).
 ext['postgresql.version'] = '42.7.15'
 // Override Kotlin version to address CVE-2026-53914 in transitive dependencies of com.openai:openai-java
@@ -43,9 +43,11 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-oauth2-client'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
-    // Provides Micrometer MeterRegistry only; every actuator endpoint stays disabled and unexposed (see application.yml).
+    // Provides the Micrometer MeterRegistry. Every actuator endpoint stays disabled and unexposed (see application.yml),
+    // except the Prometheus scrape of the operations meters when a deployment turns it on (ADR 0044, issue 547).
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
-    implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.45'
+    implementation 'io.micrometer:micrometer-registry-prometheus'
+    implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.46'
     implementation 'com.openai:openai-java:5.7.0'
     runtimeOnly 'org.flywaydb:flyway-database-postgresql'
     runtimeOnly 'org.postgresql:postgresql'
@@ -68,6 +70,9 @@ tasks.named('test') {
     // change there must rerun them.
     inputs.file('../compose.yaml').withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'dokene.test.compose-file', file('../compose.yaml').absolutePath
+    // MetricsExportSystemTest checks the committed alert rules against a real scrape (issue 547).
+    inputs.file('../infra/monitoring/dokene-alerts.yml').withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'dokene.test.alert-rules', file('../infra/monitoring/dokene-alerts.yml').absolutePath
     // The Spring test context cache keeps one application context per distinct test configuration, and the suite
     // has more of them than fit in the 512 MB default of a test worker (issue #504).
     maxHeapSize = '1g'

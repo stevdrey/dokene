@@ -11,7 +11,7 @@
     "audit": "node scripts/audit.mjs"
   },
   "dependencies": {
-    "libphonenumber-js": "1.13.18",
+    "libphonenumber-js": "1.13.19",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -23,7 +23,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "jsdom": "31.3.0",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"
   }
