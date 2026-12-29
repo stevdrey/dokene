@@ -39,7 +39,8 @@ Throttling alone never makes the provider `UNAVAILABLE`.
   - `Provider health signal not recorded`
   - `Follow-up work deferred while providers are unavailable`
 - **Meta's own status page**, to tell a Meta outage from a problem between Dokene and Meta.
-- **Meters**, for alerts once an export path exists (nothing reads them today): `dokene.messaging.provider.health.state`, `.signals{kind}`, `.transitions{from,to}`, `.decisions{mode,decision}`, `.refusals{reason}`, `.probes{result}`, `.store.failures{operation}`.
+- **Alerts**, where the [scrape is on](README.md#meters-and-alerts): `DokeneProviderUnhealthy`, and `DokeneProviderHealthUnknown`, which is normal while nobody sends.
+- **Meters**, exported by the same scrape: `dokene.messaging.provider.health.state`, `.signals{kind}`, `.transitions{from,to}`, `.decisions{mode,decision}`, `.refusals{reason}`, `.probes{result}`, `.store.failures{operation}`.
 
 `Retry-After` tells you why a send was refused: the time left in the cool down, the time left on another request's probe, a new cool down after a failed probe, 1 second when the tenant has no usable credential, or 5 seconds when the health row could not be read.
 

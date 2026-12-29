@@ -1,0 +1,25 @@
+# S1 part 2. 2026-12-24T12:53:46Z
+invite admin: 201 status= role=
+accept: 200 role=
+admin summary TA via a: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=DISABLED health=UNKNOWN
+TA approved message 1a383e2e-79f2-4f78-a65e-86a0ceb9afd9 customer a2d7a865-ef7f-48ec-8a3d-e9bee40cf984
+TA approved message 91627985-ed12-486e-9334-7639efac4878 customer ed953a35-6a00-432c-9e76-a1660c758cfc
+TA approved message 489ad3a0-8b12-4bc7-aad1-45203aaebd48 customer 45e00642-3dfb-45a2-b72b-9877789aedd2
+TB approved message 62ae1ce5-a8ce-47ff-bb8c-004ad083a45c customer 1c074e3d-2623-4f3f-bbe5-50b61533b998
+TB approved message b44b109b-2bce-4934-9a9b-7fc62b82f373 customer 12396d48-88ec-4e28-89bc-b8ff779171a5
+## sends with the global switch off
+TA send via a: 409 409 OUTBOUND_DISABLED_GLOBALLY  
+TA send via b: 409 409 OUTBOUND_DISABLED_GLOBALLY  
+TB send via b: 409 409 OUTBOUND_DISABLED_GLOBALLY  
+## double before the flip
+messaging kind=send instance=a: 0
+messaging kind=send instance=b: 0
+messaging kind=templates instance=a: 3
+messaging kind=templates instance=b: 1
+messaging kind=phones instance=a: 2
+messaging kind=phones instance=b: 0
+## messages
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | APPROVED | f | 3
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | APPROVED | f | 2
+## attempts
+0

@@ -34,6 +34,7 @@ import io.github.stevdrey.dokene.customer.domain.ContactIntentSource;
 import io.github.stevdrey.dokene.customer.domain.Customer;
 import io.github.stevdrey.dokene.followup.application.FollowUpService;
 import io.github.stevdrey.dokene.messaging.application.ApprovalCommand;
+import io.github.stevdrey.dokene.messaging.application.DispatchClaims;
 import io.github.stevdrey.dokene.messaging.application.DispatchRecoveryProcessor;
 import io.github.stevdrey.dokene.messaging.application.DispatchRecoveryProperties;
 import io.github.stevdrey.dokene.messaging.application.MessageAuditPort;
@@ -41,12 +42,16 @@ import io.github.stevdrey.dokene.messaging.application.MessagingDispatchProperti
 import io.github.stevdrey.dokene.messaging.application.OutboundDispatchService;
 import io.github.stevdrey.dokene.messaging.application.OutboundMessageCommandService;
 import io.github.stevdrey.dokene.messaging.application.OutboundMessageRepository;
+import io.github.stevdrey.dokene.messaging.application.ResolutionCommand;
 import io.github.stevdrey.dokene.messaging.application.SendMessageCommand;
 import io.github.stevdrey.dokene.messaging.application.SubmitMessageCommand;
 import io.github.stevdrey.dokene.messaging.domain.MessageEvent;
 import io.github.stevdrey.dokene.messaging.domain.MessageEventType;
 import io.github.stevdrey.dokene.messaging.domain.MessageStatus;
+import io.github.stevdrey.dokene.messaging.domain.MessagingErrorCode;
+import io.github.stevdrey.dokene.messaging.domain.MessagingRefusedException;
 import io.github.stevdrey.dokene.messaging.domain.OutboundMessage;
+import io.github.stevdrey.dokene.messaging.domain.ResolutionOutcome;
 import io.github.stevdrey.dokene.messaging.domain.SendAttempt;
 import io.github.stevdrey.dokene.messaging.domain.SendAttemptOutcome;
 import io.github.stevdrey.dokene.purchase.application.PurchaseService;
@@ -236,6 +241,33 @@ class DispatchRecoveryIntegrationTest {
             assertThat(unknownOutcomeAudits(halted)).isEmpty();
         }
         assertThat(provider.calls()).hasSize(2);
+    }
+
+    /**
+     * Issue 550: startup checks the claim timeout only while recovery is on. Here it is zero with recovery off, and a
+     * resolution still refuses a claim younger than the send timeout plus one minute, which may guard a live call.
+     */
+    @Test
+    void aResolutionKeepsItsAgeFloorWhateverTheClaimTimeout() throws Exception {
+        TenantMembership revoked = seedMembership(memberships, contexts, tenantA.id(),
+                new IdentityId(UUID.randomUUID()), TenantRole.ADMIN, Instant.now());
+        OutboundMessage halted = haltedClaim(context(revoked));
+        revoked.revoke(Instant.now());
+        contexts.runWithTenantId(tenantA.id(), () -> memberships.save(revoked));
+        ResolutionCommand resolution = new ResolutionCommand(halted.id(), ResolutionOutcome.FAILED, null,
+                Long.toString(halted.version()), "resolve-" + UUID.randomUUID());
+
+        backdateClaim(halted, "30 seconds");
+        assertThatThrownBy(() -> inContext(ownerA, () -> commands.resolve(resolution)))
+                .isInstanceOf(MessagingRefusedException.class)
+                .extracting(refusal -> ((MessagingRefusedException) refusal).code())
+                .isEqualTo(MessagingErrorCode.INVALID_TRANSITION);
+        assertThat(current(halted).version()).isEqualTo(halted.version());
+
+        backdateClaim(halted, "2 minutes");
+        assertThat(inContext(ownerA, () -> commands.resolve(resolution)).message().status())
+                .isEqualTo(MessageStatus.FAILED);
+        assertThat(provider.calls()).hasSize(1);
     }
 
     @Test
@@ -456,7 +488,8 @@ class DispatchRecoveryIntegrationTest {
     private DispatchRecoveryProcessor processor(DispatchRecoveryProperties properties,
             MessagingDispatchProperties dispatchBounds) {
         return new DispatchRecoveryProcessor(messages, customerRepository, contexts, currentMembers,
-                auditExecution, messageAudit, properties, dispatchBounds, transactionManager, clock);
+                auditExecution, new DispatchClaims(messages, currentMembers, messageAudit, dispatchBounds), properties,
+                dispatchBounds, transactionManager, clock);
     }
 
     private int startedClaims() throws Exception {

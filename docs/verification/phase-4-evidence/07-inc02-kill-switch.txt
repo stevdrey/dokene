@@ -1,0 +1,48 @@
+# P4-INC-02 kill switch. 2026-12-24T14:25:52Z
+double send calls: a=8 b=5 at 2026-12-24T14:25:55Z
+## 1. tenant A off
+TA outbound=false by testoperator at 2026-12-24T14:25:56Z: PUT 403, ETag "2" -> none; read through B: outboundEnabled=true ETag "2"
+TA outbound=false by testuser at 2026-12-24T14:25:56Z: PUT 200, ETag "2" -> "3"; read through B: outboundEnabled= ETag "3"
+TA send via a: 409 409 OUTBOUND_DISABLED_FOR_TENANT  
+TA send via b: 409 409 OUTBOUND_DISABLED_FOR_TENANT  
+TB send via b: 201 SENT   
+SENDING after the flip: TA=0 TB=0
+double send calls: a=8 b=6 at 2026-12-24T14:25:56Z
+## 2. everyone off (global switch, both instances)
+instance a (backend, http://localhost:8080): healthy scheduler=true interval=15s outbound=false send-rate=4
+instance b (backend-b, http://localhost:8082): healthy scheduler=true interval=15s outbound=false send-rate=4
+flip done 2026-12-24T14:26:11Z
+backend: 2026-12-24T14:26:02.185Z Outbound messaging global switch enabled=false
+backend-b: 2026-12-24T14:26:02.183Z Outbound messaging global switch enabled=false
+TB send via b: 409 409 OUTBOUND_DISABLED_GLOBALLY  
+TB send via a: 409 409 OUTBOUND_DISABLED_GLOBALLY  
+TA send via a: 409 409 OUTBOUND_DISABLED_GLOBALLY  
+SENDING after the flip: TA=0 TB=0
+double send calls: a=8 b=6 at 2026-12-24T14:26:13Z
+## 3. back on: global first
+instance a (backend, http://localhost:8080): healthy scheduler=true interval=15s outbound=true send-rate=4
+instance b (backend-b, http://localhost:8082): healthy scheduler=true interval=15s outbound=true send-rate=4
+flip done 2026-12-24T14:26:27Z
+backend: 2026-12-24T14:26:18.503Z Outbound messaging global switch enabled=true
+backend-b: 2026-12-24T14:26:18.392Z Outbound messaging global switch enabled=true
+after two scheduler intervals with nothing asked:
+double send calls: a=8 b=6 at 2026-12-24T14:27:04Z
+SENDING after the flip: TA=0 TB=0
+TA still off, send via a: 409 409 OUTBOUND_DISABLED_FOR_TENANT  
+first send after, TB via b: 201 SENT   
+## 4. then tenant A on
+TA outbound=true by testuser at 2026-12-24T14:27:05Z: PUT 200, ETag "3" -> "4"; read through B: outboundEnabled=true ETag "4"
+double send calls: a=8 b=7 at 2026-12-24T14:27:05Z
+first send after, TA via a: 201 SENT   
+TA via b: 201 SENT   
+double send calls: a=9 b=8 at 2026-12-24T14:27:05Z
+## messages
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | APPROVED | f | 2
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | FAILED | f | 1
+1abb3efd-4a6a-4612-99a2-9ad9b2e58296 | SENT | f | 6
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | APPROVED | f | 1
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | FAILED | f | 2
+69b860fd-4fa3-4237-b37e-3804ae41c6ad | SENT | f | 7
+## summaries
+TA: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=HEALTHY
+TB: 200 pending=0 due=0 claimed=0 expiredClaims=0 retry=0 exhausted=0 oldestDueAge=null lastRun=OK health=HEALTHY

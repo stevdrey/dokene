@@ -5,6 +5,8 @@
 # Headers, cookie values and URLs (callback code, CSRF token) stay off curl's command line (issue 327).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/scripts/lib/curl-protected.sh" || { echo "scripts/lib/curl-protected.sh not found" >&2; return 1 2>/dev/null || exit 1; }
 BFF=${BFF:-http://localhost:8080}
+# Password of the users the harness itself creates (testadmin, testowner2, testoperator2, testnone, throwaway ones).
+# The three seeded users have their own; see qa_password.
 PW=${DOKENE_TEST_USER_PASSWORD:-testpassword}
 QA_TMP=${QA_TMP:-$(mktemp -d)}
 OUTD=${OUTD:?set OUTD to the output directory}
@@ -14,13 +16,25 @@ RUN=${RUN:-$(date +%s | cut -c4-10)}
 mkdir -p "$OUTD"
 
 # --- sessions ---------------------------------------------------------------------------------------------------------
+# qa_password <user>: the seed generates one password per seeded user (issue 314, scripts/dev-env.sh); every other
+# user was created by the harness with $PW. Fails when a seeded user's variable is empty.
+qa_password() {
+  local v
+  case $1 in
+    testuser) v=DOKENE_TEST_OWNER_PASSWORD;; testoperator) v=DOKENE_TEST_OPERATOR_PASSWORD;;
+    testviewer) v=DOKENE_TEST_VIEWER_PASSWORD;; *) printf '%s' "$PW"; return;;
+  esac
+  [ -n "${!v:-}" ] || { echo "$v is not set; run ./scripts/dev-env.sh up, which generates it in .env" >&2; return 1; }
+  printf '%s' "${!v}"
+}
 qa_login() { # user -> cookie jar at $QA_TMP/jar-<user>.txt
-  local u=$1 j=$QA_TMP/jar-$1.txt h=$QA_TMP/h.$$ b=$QA_TMP/b.$$; rm -f "$j"
+  local u=$1 j=$QA_TMP/jar-$1.txt h=$QA_TMP/h.$$ b=$QA_TMP/b.$$ pw; rm -f "$j"
+  pw=$(qa_password "$u") || return 1
   curl -s -c "$j" -D "$h" -o "$b" "$BFF/oauth2/authorization/dokene"
   local l; l=$(grep -i '^location:' "$h" | tr -d '\r\n' | awk '{print $2}')
   curl -s -c "$j" -b "$j" -o "$b" "$l"
   local a; a=$(grep -o 'action="[^"]*"' "$b" | head -1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')
-  printf '%s' "$PW" | curl -s -c "$j" -b "$j" -D "$h" -o "$b" --data-urlencode "username=$u" --data-urlencode "password@-" "$a"
+  printf '%s' "$pw" | curl -s -c "$j" -b "$j" -D "$h" -o "$b" --data-urlencode "username=$u" --data-urlencode "password@-" "$a"
   l=$(grep -i '^location:' "$h" | tr -d '\r\n' | awk '{print $2}'); curl -s -c "$j" -b "$j" -o "$b" "$l"
   rm -f "$h" "$b"
 }
@@ -160,6 +174,36 @@ runtime_grants() { psqlq "select string_agg(privilege_type,',' order by privileg
 kc_token() { printf '%s' "$KC_BOOTSTRAP_ADMIN_PASSWORD" | curl -s -d grant_type=password -d client_id=admin-cli -d "username=$KC_BOOTSTRAP_ADMIN_USERNAME" --data-urlencode "password@-" "http://localhost:${KEYCLOAK_PORT:-8081}/realms/master/protocol/openid-connect/token" | jq -r .access_token; }
 # The bearer token reaches curl as a header file and the body, which holds the password, on stdin (issue 327).
 kc_create_user() { local tok; tok=$(kc_token); QA_PW="$PW" jq -nc --arg u "$1" '{username:$u,email:($u+"@dokene.local"),firstName:"QA",lastName:"Temp",enabled:true,emailVerified:true,credentials:[{type:"password",value:$ENV.QA_PW,temporary:false}]}' | curl -s -o /dev/null -w '%{http_code}' -X POST -H @<(printf 'Authorization: Bearer %s\n' "$tok") -H 'Content-Type: application/json' "http://localhost:${KEYCLOAK_PORT:-8081}/admin/realms/dokene/users" --data-binary @-; }
+# Since issue 317 a new membership is INVITED until its invitee accepts it in their own session.
+accept_invitation() { req "$1" - POST "/api/tenants/$2/invitation/acceptance" -; } # <invitee> <tenant>
+# ensure_active_member <owner> <tenant> <invitee> <identity> <role>: leaves <invitee> an ACTIVE member with <role>,
+# whatever state an earlier run left. A REVOKED membership is reactivated back to INVITED first. Same steps as
+# ensure_active_membership in scripts/seed-local-qa.sh. Returns 1 as soon as a step is refused.
+ensure_active_member() {
+  local cur role status
+  cur=$(getj "$1" "$2" /api/memberships | jq -r --arg i "$4" '[.[]|select(.identityId==$i)][0] | "\(.role // "")/\(.status // "")"')
+  role=${cur%%/*}; status=${cur#*/}
+  case $status in
+    "") req "$1" "$2" POST /api/memberships "{\"identityId\":\"$4\",\"role\":\"$5\"}"
+      [ "$CODE" = 201 ] || { echo "  FAILED  invite $3 as $5 ($CODE)" >&2; return 1; }
+      echo "  invited $3 as $5 ($CODE)"; role=$5; status=INVITED;;
+    REVOKED) req "$1" "$2" POST "/api/memberships/$4/reactivation" -
+      [ "$CODE" = 200 ] || { echo "  FAILED  reactivate $3 ($CODE)" >&2; return 1; }
+      echo "  reactivated $3 ($CODE)"; status=INVITED;;
+    ACTIVE|INVITED) ;;
+    *) echo "  FAILED  $3 is $cur in tenant $2; resume it or reset the local database" >&2; return 1;;
+  esac
+  if [ "$role" != "$5" ]; then
+    req "$1" "$2" PUT "/api/memberships/$4/role" "{\"role\":\"$5\"}"
+    [ "$CODE" = 204 ] || { echo "  FAILED  change $3 to $5 ($CODE)" >&2; return 1; }
+    echo "  changed $3 to $5 ($CODE)"
+  fi
+  if [ "$status" = INVITED ]; then
+    accept_invitation "$3" "$2"
+    [ "$CODE" = 200 ] || { echo "  FAILED  $3 accepts the invitation ($CODE)" >&2; return 1; }
+    echo "  accepted $3 is an ACTIVE $5 ($CODE)"
+  else echo "  ok      $3 is an ACTIVE $5"; fi
+}
 # Every script starts from the send ready defaults of the case table: verified integrations, approved mappings,
 # tenant switches on. A previous script that died halfway may have left them otherwise.
 ensure_fixtures() {

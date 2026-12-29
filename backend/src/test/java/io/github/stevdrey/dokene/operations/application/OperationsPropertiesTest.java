@@ -23,7 +23,7 @@ class OperationsPropertiesTest {
 
         assertThat(properties.lastRunStaleAfter()).isEqualTo(Duration.ofMinutes(5));
         assertThat(properties.summary()).isEqualTo(new Summary(1000, Duration.ofSeconds(2), 30, 600));
-        assertThat(properties.metrics()).isEqualTo(new Metrics(Duration.ofSeconds(60), 100_000));
+        assertThat(properties.metrics()).isEqualTo(new Metrics(Duration.ofSeconds(60), 100_000, Duration.ofHours(1)));
     }
 
     @Test
@@ -31,8 +31,8 @@ class OperationsPropertiesTest {
         assertThatCode(() -> new Summary(1, Duration.ofMillis(100), 1, 1)).doesNotThrowAnyException();
         assertThatCode(() -> new Summary(10_000, Duration.ofSeconds(10), 600, 600)).doesNotThrowAnyException();
         assertThatCode(() -> new OperationsProperties(null, Duration.ofHours(24), null)).doesNotThrowAnyException();
-        assertThatCode(() -> new Metrics(Duration.ofSeconds(10), 1)).doesNotThrowAnyException();
-        assertThatCode(() -> new Metrics(Duration.ofMinutes(10), 100_000)).doesNotThrowAnyException();
+        assertThatCode(() -> new Metrics(Duration.ofSeconds(10), 1, Duration.ofMinutes(1))).doesNotThrowAnyException();
+        assertThatCode(() -> new Metrics(Duration.ofMinutes(10), 100_000, Duration.ofDays(7))).doesNotThrowAnyException();
     }
 
     @ParameterizedTest(name = "countCap={0}, readTimeout={1}, actorCalls={2}, tenantCalls={3} names {4}")
@@ -59,8 +59,15 @@ class OperationsPropertiesTest {
         "PT60S,     100001, metrics.count-cap"
     })
     void aMetricsValueOutsideItsRangeIsRefused(Duration refresh, int countCap, String setting) {
-        assertThatThrownBy(() -> new Metrics(refresh, countCap))
+        assertThatThrownBy(() -> new Metrics(refresh, countCap, null))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(setting);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PT59.999S", "PT168H0.001S", "PT-1H"})
+    void anOldestDueAgeLimitOutsideItsRangeIsRefused(Duration limit) {
+        assertThatThrownBy(() -> new Metrics(null, null, limit))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("oldest-due-age-limit");
     }
 
     @ParameterizedTest

@@ -235,8 +235,10 @@ the provider ([ADR 0019](../docs/adr/0019-ai-failure-handling-telemetry-and-audi
   `UNAVAILABLE`; on `THROTTLED` the provider's `Retry-After` is honored. Authorization is re-validated before every retry.
   The requested timeout is the total deadline; `dokene.ai.openai.max-retries` must stay `0`.
 - Metrics are registered under `dokene.ai.*` (`attempts` per provider attempt, `outcomes` once per AI invocation, tagged with operation, provider, model and outcome) with a closed tag set (no tenant/customer/actor/correlation tags).
-  Actuator is present only to provide the Micrometer registry: `management.endpoints.access.default=none` and no
-  endpoint or exporter is exposed.
+  Actuator provides the Micrometer registry: `management.endpoints.access.default=none` and no endpoint or exporter is
+  exposed. The one exception is the optional scrape of the operations meters, off by default, on its own port and behind
+  a token (`dokene.operations.metrics.export`, [ADR 0044](../docs/adr/0044-operations-metrics-export.md)). It does not
+  include the `dokene.ai.*` meters.
 - Every terminal invocation writes one `AI_INVOCATION_OUTCOME` audit event (Flyway `V13`, tightened by `V14` and `V15`) with enumerated operation,
   outcome and detail only; never prompts, notes, phone numbers or generated text.
 - Each request has a server-generated correlation id in the log MDC, the `X-Request-Id` response header and the
@@ -252,3 +254,9 @@ Synthetic, versioned evaluation of recommendations and drafts ([ADR 0021](../doc
 - Reports are written to `build/reports/ai-eval/` (`.json` and `.md`). See `docs/verification/issue-98-ai-evaluation-verification.md` for the procedure, rubric and known limitations.
 
 Flyway does not baseline a non-empty schema, validates applied migrations, and has clean disabled. The migration callback provisions the active signing key into a migration-owned database table via parameterized JDBC binding, and Migration V3 installs the verifier that makes signed, 60-second tenant capabilities authoritative for RLS; the runtime role cannot read the stored key. A startup failure on an unexpected schema must be investigated rather than bypassed.
+
+## Static analysis (advisory)
+
+`node scripts/java-quality.mjs --base origin/main`, from the repository root, reports PMD findings and duplicated code
+related to the current change. Findings never fail it; a missing or partial report does. Rules, baseline and limits are
+in the [pilot record](../docs/verification/issue-530-pmd-cpd-pilot.md).

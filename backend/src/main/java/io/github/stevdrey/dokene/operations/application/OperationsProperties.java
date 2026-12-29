@@ -14,7 +14,7 @@ public record OperationsProperties(Summary summary, Duration lastRunStaleAfter, 
     public OperationsProperties {
         summary = summary == null ? new Summary(null, null, null, null) : summary;
         lastRunStaleAfter = lastRunStaleAfter == null ? DEFAULT_LAST_RUN_STALE_AFTER : lastRunStaleAfter;
-        metrics = metrics == null ? new Metrics(null, null) : metrics;
+        metrics = metrics == null ? new Metrics(null, null, null) : metrics;
         if (lastRunStaleAfter.isNegative() || lastRunStaleAfter.isZero()
                 || lastRunStaleAfter.compareTo(MAX_LAST_RUN_STALE_AFTER) > 0) {
             throw new IllegalArgumentException(
@@ -49,18 +49,30 @@ public record OperationsProperties(Summary summary, Duration lastRunStaleAfter, 
         }
     }
 
-    /** The platform gauges (issue 503): how often they may read their source, and the ceiling of each total. */
-    public record Metrics(Duration refresh, Integer countCap) {
+    /**
+     * The platform gauges (issue 503): how often they may read their source, and the ceiling of each total.
+     *
+     * @param oldestDueAgeLimit the age of the oldest due work item above which the alert rules fire (issue 547); it
+     *        is only published as a gauge and changes nothing in the application
+     */
+    public record Metrics(Duration refresh, Integer countCap, Duration oldestDueAgeLimit) {
         public static final Duration DEFAULT_REFRESH = Duration.ofSeconds(60);
         public static final int DEFAULT_COUNT_CAP = 100_000;
+        public static final Duration DEFAULT_OLDEST_DUE_AGE_LIMIT = Duration.ofHours(1);
 
         public Metrics {
             refresh = refresh == null ? DEFAULT_REFRESH : refresh;
             countCap = countCap == null ? DEFAULT_COUNT_CAP : countCap;
+            oldestDueAgeLimit = oldestDueAgeLimit == null ? DEFAULT_OLDEST_DUE_AGE_LIMIT : oldestDueAgeLimit;
             if (refresh.compareTo(Duration.ofSeconds(10)) < 0 || refresh.compareTo(Duration.ofMinutes(10)) > 0) {
                 throw new IllegalArgumentException("dokene.operations.metrics.refresh must be between 10s and 10m");
             }
             requireBetween(countCap, 1, 100_000, "dokene.operations.metrics.count-cap");
+            if (oldestDueAgeLimit.compareTo(Duration.ofMinutes(1)) < 0
+                    || oldestDueAgeLimit.compareTo(Duration.ofDays(7)) > 0) {
+                throw new IllegalArgumentException(
+                        "dokene.operations.metrics.oldest-due-age-limit must be between 1m and 7d");
+            }
         }
     }
 

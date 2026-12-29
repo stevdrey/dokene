@@ -27,3 +27,5 @@ eada825ed7fe08e05c846c0ad732ed9f57c16f3a:docs/verification/issue-123-evidence/ou
 # Issue 121: runtime CSRF lookup and synthetic key-shaped stub payload, not committed credentials.
 f30c7320a2613cb34de919e82ffcb1eab366656f:docs/verification/issue-121-evidence/scripts/sec121-a.sh:curl-auth-header:25
 f30c7320a2613cb34de919e82ffcb1eab366656f:docs/verification/issue-121-evidence/scripts/sec121-e.sh:generic-api-key:24
+# Issue 547: malformed synthetic scrape token in a refusal test from an earlier commit of PR #562 (later reworded); no real secret.
+b3cfff398e8f76d171a37447e92041ce472919ae:backend/src/test/java/io/github/stevdrey/dokene/operations/export/MetricsScrapeTokenTest.java:generic-api-key:21

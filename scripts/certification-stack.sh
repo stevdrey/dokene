@@ -20,18 +20,20 @@
 #           starts the stack, adds instance B's addresses to the Keycloak client, checks the fixed provider values,
 #           seeds both tenants and writes their ids to .certification/<project>/ids.
 # smoke     proves the stack: one PASS or FAIL line per check.
-# status    prints ready or not ready, the health of each instance and the switches each one runs with.
+# status    prints ready or not ready, the health of each instance, the switches each one runs with and the host
+#           port of the database.
 # stop      stops one instance with a normal shutdown; kill ends it at once; start brings the same container back.
 # switches  saves the CERT_ values given and recreates both backends with them. Sessions are lost.
 # logs      container logs, or with `doubles` the request log of both provider doubles.
 # down      removes the project's containers, network, volume and its .certification/<project>/ folder.
 #
 # Instance A answers on http://localhost:8080 and instance B on http://localhost:8082. The development stack must be
-# down while this one runs, because the host ports are the same.
+# down while this one runs, because the host ports are the same. Only the database host port can be moved.
 #
 # Environment (read by this script only; nothing is read from .env or .secrets):
 #   DOKENE_CERT_PROJECT         compose project (default dokene-cert; must end in -cert)
 #   DOKENE_CERT_WAIT_TIMEOUT    seconds to wait for health (default 240)
+#   DOKENE_CERT_DB_PORT         host port of PostgreSQL, 1024 to 65535 (default 5432); read by `up` only and saved
 #   CERT_SCHEDULER              true or false (default false): the follow up scheduler of both instances
 #   CERT_SCHEDULER_INTERVAL     a duration such as 15s (default 15s)
 #   CERT_OUTBOUND               true or false (default false): the global outbound switch of both instances
@@ -99,6 +101,7 @@ print_status() {
             | "scheduler=\($e.DOKENE_FOLLOW_UP_SCHEDULER_ENABLED // "?") interval=\($e.DOKENE_FOLLOW_UP_SCHEDULER_INTERVAL // "?") outbound=\($e.DOKENE_MESSAGING_OUTBOUND_ENABLED // "?") send-rate=\($e.DOKENE_MESSAGING_SEND_RATE_PER_TENANT_PER_MINUTE // "?")"' 2>/dev/null)"
         printf 'instance %s (%s, %s): %s %s\n' "$instance" "$service" "$(cs_url "$instance")" "$(cs_health "$service")" "${env:-}"
     done
+    printf 'database: localhost:%s\n' "$(cs_db_port)"
 }
 
 cmd_up() {
@@ -110,14 +113,18 @@ cmd_up() {
     esac
     select_project
     cs_read_switches || exit "$CS_EXIT_USAGE"
+    cs_read_db_port || exit "$CS_EXIT_USAGE"
     cs_require_tools
     take_lock
     local found
     found="$(cs_volume_list)" || cs_die 1 "could not ask Docker whether the project $CS_PROJECT has a database volume"
     [ -z "$found" ] || cs_die "$CS_EXIT_EXISTS" "the project $CS_PROJECT already has a database volume; run 'down' first"
     [ ! -e "$CS_STATE" ] || cs_die "$CS_EXIT_EXISTS" "$CS_STATE is left from an earlier run; run 'down' first"
-    for port in $CS_HOST_PORTS; do
-        cs_port_busy "$port" && cs_die "$CS_EXIT_USAGE" \
+    for port in $(cs_host_ports); do
+        cs_port_busy "$port" || continue
+        [ "$port" = "$CS_DB_PORT" ] && cs_die "$CS_EXIT_USAGE" \
+            "host port $port is already in use; stop what listens there, or set DOKENE_CERT_DB_PORT to publish PostgreSQL on a free port"
+        cs_die "$CS_EXIT_USAGE" \
             "host port $port is already in use; stop what listens there (the development stack uses the same ports)"
     done
 

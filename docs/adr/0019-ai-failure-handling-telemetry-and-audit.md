@@ -90,7 +90,7 @@ Revisit this if the servlet container changes or the endpoint moves to a streami
 - A transient failure can cost at most `max-attempts` provider invocations per request (default 2); the cost is bounded by the request timeout.
 - `UNAVAILABLE` is no longer reported for a disabled provider; clients now see `NOT_AVAILABLE` (`retryable=false`).
 - Audit volume grows by one row per terminal AI invocation. Because audit is fail-closed (ADR 0006), an audit outage makes the AI endpoints return 503 instead of silently losing the record.
-- A `MeterRegistry` exists but nothing exports it; shipping metrics to a dashboard (Phase 4) is a separate decision that must keep the tag allow-list above.
+- A `MeterRegistry` exists but nothing exports it; shipping metrics to a dashboard (Phase 4) is a separate decision that must keep the tag allow-list above. [ADR 0044](0044-operations-metrics-export.md) took it for the operations meters; the `dokene.ai.*` meters are still not exported.
 
 ## Out of scope
 
