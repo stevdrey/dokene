@@ -1,6 +1,7 @@
 package fixtures.application;
 
 import java.util.List;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -42,6 +43,7 @@ class StaticHelpers {
         };
         anonymous.run();
         return reportedFromMethod(name) + StaticHelpers.reportedWhenQualified(name) + reportedRecursion(3)
+                + reportedRecursionInAnonymousClass(3)
                 + reference.apply(name) + lambda.get() + keptForMixedUse(name) + PREFIX + SUFFIX + field
                 + values.stream().map(StaticHelpers::keptForMixedReference).toList();
     }
@@ -137,6 +139,15 @@ class StaticHelpers {
 
     private static int reportedRecursion(int depth) {
         return depth == 0 ? 0 : reportedRecursion(depth - 1);
+    }
+
+    private static int reportedRecursionInAnonymousClass(int depth) {
+        return new IntUnaryOperator() {
+            @Override
+            public int applyAsInt(int value) {
+                return value == 0 ? 0 : reportedRecursionInAnonymousClass(value - 1);
+            }
+        }.applyAsInt(depth);
     }
 
     private static int keptForRecursionInLocalRecord(int depth) {

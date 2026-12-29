@@ -3,6 +3,7 @@ package io.github.stevdrey.dokene.quality.pmd;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
+import net.sourceforge.pmd.lang.java.ast.ASTAnonymousClassDeclaration;
 import net.sourceforge.pmd.lang.java.ast.ASTClassDeclaration;
 import net.sourceforge.pmd.lang.java.ast.ASTConstructorDeclaration;
 import net.sourceforge.pmd.lang.java.ast.ASTExplicitConstructorInvocation;
@@ -149,6 +150,8 @@ public class PrivateStaticServiceHelperRule extends AbstractJavaRulechainRule {
         for (JavaNode node = place; node != boundary; node = node.getParent()) {
             boolean isStatic = switch (node) {
                 case null -> true;
+                // PMD calls it static inside a static method, but what matters is where it is declared.
+                case ASTAnonymousClassDeclaration anonymous -> false;
                 case ASTTypeDeclaration type -> type.isStatic();
                 case ASTMethodDeclaration method -> method.isStatic();
                 case ASTFieldDeclaration field -> field.isStatic();
