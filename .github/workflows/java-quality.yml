@@ -1,0 +1,62 @@
+name: Java quality
+
+# Advisory PMD and CPD pilot (issue 530, docs/verification/issue-530-pmd-cpd-pilot.md). Not a required check. Findings
+# never fail it; a missing or partial report does, so green means that the analysis really ran.
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'scripts/java-quality.mjs'
+      - 'scripts/tests/java-quality.test.mjs'
+      - '.agents/scripts/verification-verdict.mjs'
+      - '.github/workflows/java-quality.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: PMD and CPD (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR head itself, not GitHub's merge commit, so that lines and tree match what the author ran locally.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '27'
+          # check-latest: the runner's cached Temurin can predate the Java4Shell fix (CVE-2026-114938, issue 429).
+          check-latest: true
+      - name: Require a Java4Shell-fixed JDK
+        run: ./scripts/check-java4shell-runtime.sh --require-patched
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Check the report script and the control sources
+        run: node --test scripts/tests/java-quality.test.mjs
+      - name: Report on the change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/java-quality.mjs --base "$BASE_SHA" --normalized
+      - name: Publish the summary
+        if: always()
+        run: |
+          cat backend/build/reports/java-quality/report.md >> "$GITHUB_STEP_SUMMARY" \
+            || echo '**No Java quality report was produced.**' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-quality-${{ github.event.pull_request.head.sha }}
+          path: |
+            backend/build/reports/java-quality/
+            backend/build/reports/pmd/main.xml
+            backend/build/reports/pmd/test.xml
+            backend/build/reports/cpd/cpdMain*.xml
+          if-no-files-found: error

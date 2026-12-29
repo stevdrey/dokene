@@ -129,6 +129,8 @@ When the trigger in the "When to use" section of `.agents/skills/blast-radius-an
 
 Before completion, run the relevant Gradle tests/build and document any intentionally skipped verification.
 
+For a change to Java code, also run `node scripts/java-quality.mjs --base <PR base>` once from the repository root. Its PMD and CPD findings are advisory: fix those the change causes or say why they stand, and do not clean up older ones. Exit `1` means a report is missing, not that the code is clean. See `docs/verification/issue-530-pmd-cpd-pilot.md`.
+
 ## Review Checklist
 
 Verify:
