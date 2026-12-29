@@ -259,4 +259,5 @@ Flyway does not baseline a non-empty schema, validates applied migrations, and h
 
 `node scripts/java-quality.mjs --base origin/main`, from the repository root, reports PMD findings and duplicated code
 related to the current change. Findings never fail it; a missing or partial report does. Rules, baseline and limits are
-in the [pilot record](../docs/verification/issue-530-pmd-cpd-pilot.md).
+in the [pilot record](../docs/verification/issue-530-pmd-cpd-pilot.md). Our own PMD rule, for private static helpers of
+services, is in `src/pmdRules` and described in [its record](../docs/verification/issue-531-static-helper-rule.md).
