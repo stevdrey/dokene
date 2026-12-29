@@ -6,4 +6,14 @@
 
     <rule ref="category/java/bestpractices.xml/UnusedPrivateMethod"/>
     <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
+
+    <!-- Our own rule, in src/pmdRules (issue 531). -->
+    <rule name="PrivateStaticServiceHelper" language="java"
+          class="io.github.stevdrey.dokene.quality.pmd.PrivateStaticServiceHelperRule"
+          message="Private static method ''{0}'' is used only where an instance of {1} is available. Make it an instance method, or state the reason in a comment above it: // Static because ...">
+        <description>
+            Helpers of domain and application services are instance methods unless something needs them to be static.
+        </description>
+        <priority>3</priority>
+    </rule>
 </ruleset>

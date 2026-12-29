@@ -22,6 +22,7 @@ for (const name of Object.keys(process.env)) {
 }
 
 const BACKEND = fileURLToPath(new URL('../../backend/', import.meta.url));
+const STATIC_HELPER = 'PrivateStaticServiceHelper';
 const EVERY_LINE = [{ start: 1, end: 10_000 }];
 
 const pmdXml = body => `<?xml version="1.0"?>\n<pmd xmlns="x" version="7">${body}</pmd>\n`;
@@ -198,8 +199,43 @@ describe('control sources', () => {
 
   test('only the uncalled private method is reported', () => {
     assert.deepEqual(reports.main.errors, []);
-    assert.deepEqual(reports.main.findings.map(({ rule, message }) => [rule, message]),
+    assert.deepEqual(reports.main.findings.filter(({ path }) => path === 'UnusedPrivateMethod')
+      .map(({ rule, message }) => [rule, message]),
       [['UnusedPrivateMethod', "Avoid unused private methods such as 'unused()'."]]);
+  });
+
+  /** The private static methods declared in a control source, as `{ line, signature }`. */
+  const staticHelpers = file => readFileSync(join(BACKEND, 'config/quality-fixtures/main', `${file}.java`), 'utf8')
+    .split('\n').flatMap((text, index) => {
+      const signature = /^ +private static [\w<>]+ (\w+\([^)]*\)) \{/.exec(text)?.[1];
+      return signature ? [{ line: index + 1, signature }] : [];
+    });
+
+  test('private static helpers of services: every control is reported or kept as its name says', () => {
+    // These overloads share the name of a reported one, but are used in a static context.
+    const keptOverloads = ['reportedOverload(String value)', 'reportedOverloadedReference(Boolean value)'];
+    for (const file of ['application/StaticHelpers', 'application/UnresolvedHelpers',
+      'application/UnknownSupertype', 'application/ValueRecord', 'AnnotatedService', 'NotAService']) {
+      const helpers = staticHelpers(file);
+      assert.ok(helpers.length > 0, file);
+      assert.ok(helpers.every(({ signature }) => /^(reported|kept)/.test(signature)), file);
+      const reported = reports.main.findings
+        .filter(({ path, rule }) => path === basename(file) && rule === STATIC_HELPER).map(({ line }) => line);
+      assert.deepEqual(helpers.filter(({ line }) => reported.includes(line)).map(({ signature }) => signature),
+        helpers.map(({ signature }) => signature)
+          .filter(signature => signature.startsWith('reported') && !keptOverloads.includes(signature)), file);
+      assert.equal(reported.length, helpers.filter(({ line }) => reported.includes(line)).length, file);
+    }
+  });
+
+  test('older static helpers are left out of an unrelated change and marked in a changed file', () => {
+    const helpers = reports.main.findings.filter(({ rule }) => rule === STATIC_HELPER);
+    const [first, ...others] = helpers.filter(({ path }) => path === 'StaticHelpers');
+    assert.ok(others.length > 0 && helpers.some(({ path }) => path !== 'StaticHelpers'));
+    assert.deepEqual(relevantFindings(helpers, new Map([['NotAService', EVERY_LINE]])), []);
+    const relevant = relevantFindings(helpers, new Map([['StaticHelpers', [{ start: first.line, end: first.line }]]]));
+    assert.deepEqual(relevant, [{ ...first, onChangedLine: true },
+      ...others.map(finding => ({ ...finding, onChangedLine: false }))]);
   });
 
   test('assertion presence: controls, the irrelevant assertion, and the known false positives', () => {

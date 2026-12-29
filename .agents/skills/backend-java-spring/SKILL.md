@@ -25,7 +25,7 @@ Use current Java features when they improve semantics, safety, or maintainabilit
 - Use sealed hierarchies when a domain is intentionally closed and exhaustive handling adds value.
 - Use pattern matching and switch expressions when they improve clarity.
 - Treat `static` as a semantic design choice, not a convenience modifier.
-- Behavioral/domain/service helpers are instance methods by default.
+- Behavioral/domain/service helpers are instance methods by default. When one is static on purpose and nothing requires it, say why above it: `// Static because <reason>`. The advisory rule `PrivateStaticServiceHelper` reports the others; see `docs/verification/issue-531-static-helper-rule.md`.
 - Use normal imports and simple type names. Fully qualified names require a real collision or external-contract reason.
 - Avoid wildcard imports.
 - Prefer typed domain objects over `Map<String, Object>` payloads.

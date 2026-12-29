@@ -55,13 +55,14 @@ Gradle runs PMD; CPD has no Gradle plugin of its own and runs through PMD's comm
 | `UnusedPrivateMethod` | yes | yes |
 | `UnusedPrivateField` | yes | yes |
 | `UnitTestShouldIncludeAssert` | no | yes |
+| `PrivateStaticServiceHelper`, added by [issue #531](issue-531-static-helper-rule.md) | yes | no |
 
 PMD accepts calls named `assert*`, `check*`, `verify*`, `fail` and `failWith` as assertions. The ruleset adds `andExpect`,
 `andExpectAll`, `expectAuditedProblem` and `expectEmpty`. Name a new assertion helper `assert…` and it needs no entry.
 
 ## Baseline
 
-Measured on `eed0ca0b` on 2026-12-28: 579 production and 362 test files.
+Measured on `eed0ca0b` on 2026-12-28, before `PrivateStaticServiceHelper` was added: 579 production and 362 test files.
 
 | Report | Findings | Assessment |
 | --- | --- | --- |

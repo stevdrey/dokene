@@ -180,8 +180,22 @@ tasks.withType(Test).configureEach {
 def pmdVersion = '7.30.0'
 def cpdMinimumTokens = 100
 
+// The project's own PMD rules (issue 531). Only PMD loads them; they are not part of the application or its tests.
+sourceSets {
+    pmdRules
+}
+
+dependencies {
+    pmdRulesCompileOnly "net.sourceforge.pmd:pmd-java:${pmdVersion}"
+    // An entry here replaces the plugin's defaults, which are these two modules.
+    pmd "net.sourceforge.pmd:pmd-ant:${pmdVersion}"
+    pmd "net.sourceforge.pmd:pmd-java:${pmdVersion}"
+    pmd sourceSets.pmdRules.output
+}
+
 pmd {
     toolVersion = pmdVersion
+    sourceSets = [project.sourceSets.main, project.sourceSets.test]
     ruleSets = []
     ignoreFailures = true
     consoleOutput = false
