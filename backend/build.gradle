@@ -11,8 +11,6 @@ version = '0.0.1-SNAPSHOT'
 
 description = 'Dokene backend'
 
-// Override Kotlin version to address CVE-2026-53914 in transitive dependencies of com.openai:openai-java
-ext['kotlin.version'] = '2.4.20'
 // Spring Boot 4.2.1 manages Jackson 3.1.9. Remove once Spring Boot manages Jackson 3.1.10 or later in 3.1.x, or 3.3.1 or later;
 // 3.2.0 to 3.3.0 are affected too (CVE-2026-142546, SNYK-JAVA-TOOLSJACKSONCORE-24426172).
 ext['jackson-bom.version'] = '3.1.10'
